@@ -2,20 +2,23 @@
 #define MS_RTC_PRODUCER_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelRequest.hpp"
-#include "Channel/ChannelSocket.hpp"
+#include "channel/ChannelRequest.hpp"
+#include "channel/ChannelSocket.hpp"
 #include "RTC/KeyFrameRequestManager.hpp"
+#include "RTC/ProducerTypes.hpp"
 #include "RTC/RTCP/packet/Packet.hpp"
 #include "RTC/RTCP/packet/SenderReportPacket.hpp"
 #include "RTC/RTCP/packet/extendedReports/DlrrExtendedReport.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
 #include "RTC/RTP/RtpStreamRecv.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
+#include "RTC/StatsCollector.hpp"
 #include "SharedInterface.hpp"
 #include "Utils.hpp"
-#include <FBS/producer.h>
-#include <FBS/transport.h>
+#include <FBS/RTC/Producer.h>
+#include <FBS/RTC/Transport.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
 #include <ankerl/unordered_dense.h>
 #include <string>
 #include <vector>
@@ -34,7 +37,7 @@ namespace RTC
 			virtual ~Listener() = default;
 
 		public:
-			virtual void OnProducerReceiveData(RTC::Producer* producer, size_t len) = 0;
+			virtual void OnProducerPacketReceived(RTC::Producer* producer, size_t len) = 0;
 
 			virtual void OnProducerReceiveRtpPacket(
 			  RTC::Producer* producer, RTC::RTP::Packet* packet, int64_t receivedAtUs) = 0;
@@ -117,26 +120,11 @@ namespace RTC
 		enum class ReceiveRtpPacketResult : uint8_t
 		{
 			/**
-			 * The packet is not wanted, but the stream it came on is alive.
-			 */
-			DISCARDED,
-			/**
 			 * No stream exists for this SSRC.
 			 */
 			STREAM_NOT_FOUND,
 			MEDIA,
 			RETRANSMISSION
-		};
-
-	private:
-		struct TraceEventTypes
-		{
-			bool rtp{ false };
-			bool keyframe{ false };
-			bool nack{ false };
-			bool pli{ false };
-			bool fir{ false };
-			bool sr{ false };
 		};
 
 	public:
@@ -147,35 +135,35 @@ namespace RTC
 		Producer(
 		  SharedInterface* shared,
 		  const std::string& id,
+		  const std::string& transportStatsId,
 		  RTC::Producer::Listener* listener,
 		  uint32_t rtcpSsrc,
-		  const FBS::Transport::ProduceRequest* data);
+		  const FBS::RTC::TransportProduceRequest* data);
 
 		~Producer() override;
 
 	public:
-		flatbuffers::Offset<FBS::Producer::DumpResponse> FillBuffer(
-		  flatbuffers::FlatBufferBuilder& builder) const;
+		flatbuffers::Offset<FBS::RTC::ProducerDump> FillBuffer(flatbuffers::FlatBufferBuilder& builder) const;
 
-		flatbuffers::Offset<FBS::Producer::GetStatsResponse> FillBufferStats(
-		  flatbuffers::FlatBufferBuilder& builder);
+		void FillBufferStats(
+		  flatbuffers::FlatBufferBuilder& builder, RTC::StatsCollector& statsCollector) const;
 
-		RTC::Media::Kind GetKind() const
+		RTC::RTP::Types::MediaKind GetKind() const
 		{
 			return this->kind;
 		}
 
-		const RTC::RtpParameters& GetRtpParameters() const
+		const RTC::RTP::Types::RtpParameters& GetRtpParameters() const
 		{
 			return this->rtpParameters;
 		}
 
-		const RTC::RTP::ExtensionMapping& GetRtpExtensionMapping() const
+		const RTC::RTP::Types::ExtensionMapping& GetRtpExtensionMapping() const
 		{
 			return this->rtpExtensionMapping;
 		}
 
-		RTC::RtpParameters::Type GetType() const
+		RTC::RTP::Types::RtpParametersType GetType() const
 		{
 			return this->type;
 		}
@@ -202,6 +190,23 @@ namespace RTC
 			return this->mapRtpStreamMappedSsrc;
 		}
 
+		/**
+		 * @returns The mapped SSRC of every encoding of this Producer.
+		 */
+		std::vector<uint32_t> GetMappedSsrcs() const
+		{
+			std::vector<uint32_t> mappedSsrcs;
+
+			mappedSsrcs.reserve(this->rtpMapping.encodings.size());
+
+			for (const auto& encoding : this->rtpMapping.encodings)
+			{
+				mappedSsrcs.push_back(encoding.mappedSsrc);
+			}
+
+			return mappedSsrcs;
+		}
+
 		const std::vector<uint8_t>* GetRtpStreamScores() const
 		{
 			return std::addressof(this->rtpStreamScores);
@@ -209,8 +214,20 @@ namespace RTC
 
 		ReceiveRtpPacketResult ReceiveRtpPacket(RTC::RTP::Packet* packet, int64_t receivedAtUs);
 
+		/**
+		 * Count a SRTP packet that failed to be decrypted in the stream whose media
+		 * or RTX SSRC is `ssrc`, if there is one.
+		 */
+		void ReceiveRtpPacketFailedDecryption(uint32_t ssrc);
+
 		void ReceiveRtcpSenderReportPacket(
 		  const RTC::RTCP::SenderReportPacket* senderReportPacket, int64_t receivedAtUs);
+
+		/**
+		 * @param ssrc - SSRC that a received RTCP BYE announced as gone, of a RTP
+		 *   stream or of its RTX stream.
+		 */
+		void ReceiveRtcpBye(uint32_t ssrc);
 
 		/**
 		 * @param ssrc - SSRC of the XR packet that carried the DLRR sub-block.
@@ -246,19 +263,23 @@ namespace RTC
 
 		void RequestKeyFrame(uint32_t mappedSsrc);
 
-		/* Methods inherited from Channel::ChannelSocket::RequestHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::RequestHandler.
+
 		void HandleRequest(Channel::ChannelRequest* request) override;
 
-		/* Methods inherited from Channel::ChannelSocket::NotificationHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::NotificationHandler.
+
 		void HandleNotification(Channel::ChannelNotification* notification) override;
 
 	private:
 		RTC::RTP::RtpStreamRecv* GetRtpStream(const RTC::RTP::Packet* packet);
 
 		RTC::RTP::RtpStreamRecv* CreateRtpStream(
-		  const RTC::RTP::Packet* packet, const RTC::RtpCodecParameters& mediaCodec, size_t encodingIdx);
+		  const RTC::RTP::Packet* packet,
+		  const RTC::RTP::Types::RtpCodecParameters& mediaCodec,
+		  size_t encodingIdx);
 
 		void NotifyNewRtpStream(RTC::RTP::RtpStreamRecv* rtpStream);
 
@@ -289,10 +310,12 @@ namespace RTC
 
 		void EmitTraceEventRtcpSenderReportType(const RTC::RTCP::SenderReportPacket* senderReportPacket) const;
 
-		void EmitTraceEvent(const flatbuffers::Offset<FBS::Producer::TraceNotification>& notification) const;
+		void EmitTraceEvent(
+		  const flatbuffers::Offset<FBS::RTC::ProducerTraceNotification>& notification) const;
 
-		/* Pure virtual methods inherited from RTC::RTP::RtpStreamRecv::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::RTP::RtpStreamRecv::Listener.
+
 		void OnRtpStreamScore(RTC::RTP::RtpStream* rtpStream, uint8_t score, uint8_t previousScore) override;
 
 		void OnRtpStreamSendRtcpPacket(
@@ -307,43 +330,48 @@ namespace RTC
 
 		void OnRtpStreamKeyFrameRequired(RTC::RTP::RtpStreamRecv* rtpStream) override;
 
-		/* Pure virtual methods inherited from RTC::KeyFrameRequestManager::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::KeyFrameRequestManager::Listener.
+
 		void OnKeyFrameNeeded(RTC::KeyFrameRequestManager* keyFrameRequestManager, uint32_t ssrc) override;
 
 	public:
-		// Passed by argument.
 		const std::string id;
+		/**
+		 * Id of the transport stats object of the Transport this Producer belongs to.
+		 */
+		const std::string transportStatsId;
 
 	private:
-		// Passed by argument.
 		SharedInterface* const shared;
 		RTC::Producer::Listener* const listener;
 		const uint32_t rtcpSsrc;
-		// Allocated by this.
 		ankerl::unordered_dense::map<uint32_t, std::unique_ptr<RTC::RTP::RtpStreamRecv>> mapSsrcRtpStream;
 		const std::unique_ptr<RTC::KeyFrameRequestManager> keyFrameRequestManager;
-		// Others.
-		const RTC::Media::Kind kind;
-		RTC::RtpParameters rtpParameters;
-		RTC::RtpParameters::Type type;
+		const RTC::RTP::Types::MediaKind kind;
+		const RTC::RTP::Types::RtpParameters rtpParameters;
+		RTC::RTP::Types::RtpParametersType type;
 		RtpMapping rtpMapping;
 		std::vector<RTC::RTP::RtpStreamRecv*> rtpStreamByEncodingIdx;
 		std::vector<uint8_t> rtpStreamScores;
 		ankerl::unordered_dense::map<uint32_t, RTC::RTP::RtpStreamRecv*> mapRtxSsrcRtpStream;
 		ankerl::unordered_dense::map<RTC::RTP::RtpStreamRecv*, uint32_t> mapRtpStreamMappedSsrc;
 		ankerl::unordered_dense::map<uint32_t, uint32_t> mapMappedSsrcSsrc;
-		RTC::RTP::ExtensionMapping rtpExtensionMapping;
+		RTC::RTP::Types::ExtensionMapping rtpExtensionMapping;
 		bool paused;
 		const bool enableMediasoupPacketIdHeaderExtension;
 		RTC::RTP::Packet* currentRtpPacket{ nullptr };
-		// Timestamp when last RTCP was sent.
+		/**
+		 * Timestamp when last RTCP was sent.
+		 */
 		int64_t lastRtcpSentAtUs{ 0 };
-		int64_t maxRtcpIntervalMs;
-		// Video orientation.
+		const int64_t maxRtcpIntervalMs;
+		/**
+		 * Video orientation.
+		 */
 		bool videoOrientationDetected{ false };
 		VideoOrientation videoOrientation;
-		TraceEventTypes traceEventTypes;
+		RTC::ProducerTypes::TraceEventTypes traceEventTypes;
 	};
 } // namespace RTC
 

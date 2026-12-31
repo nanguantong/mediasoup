@@ -6,6 +6,7 @@
 #include "mocks/include/MockShared.hpp"
 #include <uv.h>
 #include <catch2/catch_test_macros.hpp>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,10 +29,8 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		  const RTC::ICE::StunPacket* packet,
 		  const RTC::TransportTuple* /*tuple*/) override
 		{
-			std::string_view reasonPhrase;
-
 			this->sentPacketClass     = packet->GetClass();
-			this->sentPacketErrorCode = packet->GetErrorCode(reasonPhrase);
+			this->sentPacketErrorCode = packet->GetErrorCode().code;
 
 			// The packet only lives during this call, so its bytes are copied.
 			this->sentPacket.assign(packet->GetBuffer(), packet->GetBuffer() + packet->GetLength());
@@ -49,8 +48,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 			this->removedUsernameFragments.push_back(usernameFragment);
 		}
 
-		void OnIceServerTupleAdded(
-		  RTC::ICE::IceServer* /*iceServer*/, const RTC::TransportTuple* /*tuple*/) override
+		void OnIceServerTupleAdded(RTC::ICE::IceServer* /*iceServer*/, RTC::TransportTuple* /*tuple*/) override
 		{
 			++this->tupleAddedCount;
 		}
@@ -229,7 +227,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		auto iceServer = std::make_unique<RTC::ICE::IceServer>(
 		  std::addressof(listener), std::addressof(shared), usernameFragment, password, ConsentTimeoutSec);
 
-		REQUIRE(iceServer->GetState() == RTC::ICE::IceServer::IceState::NEW);
+		REQUIRE(iceServer->GetState() == RTC::ICE::Types::IceState::NEW);
 		REQUIRE(listener.addedUsernameFragments == std::vector<std::string>{ usernameFragment });
 
 		processRequest(
@@ -267,7 +265,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::SUCCESS_RESPONSE);
 		REQUIRE(isSentPacketProtectedWith(password));
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 		REQUIRE(listener.connectedCount == 1);
 		REQUIRE(listener.completedCount == 0);
 		REQUIRE(listener.tupleAddedCount == 1);
@@ -300,10 +298,45 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		  /*nomination*/ std::nullopt);
 
 		REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::SUCCESS_RESPONSE);
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::COMPLETED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::COMPLETED);
 		REQUIRE(listener.connectedCount == 0);
 		REQUIRE(listener.completedCount == 1);
 		REQUIRE(isSelectedTuple(iceServer, tuple));
+	}
+
+	SECTION("stored tuple has a stats id and keeps its own copy of the remote address")
+	{
+		auto remoteAddress = makeRemoteAddress(10001);
+		auto tuple         = makeTuple(remoteAddress);
+
+		RTC::ICE::IceServer iceServer(
+		  std::addressof(listener), std::addressof(shared), usernameFragment, password, ConsentTimeoutSec);
+
+		processRequest(
+		  iceServer,
+		  tuple,
+		  usernameFragment,
+		  password,
+		  /*useCandidate*/ true,
+		  /*nomination*/ std::nullopt);
+
+		const auto* const storedTuple = iceServer.GetSelectedTuple();
+
+		REQUIRE(storedTuple != nullptr);
+		REQUIRE(storedTuple != std::addressof(tuple));
+		REQUIRE(tuple.GetStatsId().empty());
+		REQUIRE(storedTuple->GetStatsId().starts_with("tuple-ice-"));
+		REQUIRE(storedTuple->GetStatsId().size() == 18);
+
+		// The address the received tuple pointed to changes, as the buffer of the
+		// next received packet would.
+		remoteAddress = makeRemoteAddress(20002);
+
+		const auto originalRemoteAddress = makeRemoteAddress(10001);
+		const auto originalTuple         = makeTuple(originalRemoteAddress);
+
+		REQUIRE(storedTuple->Compare(std::addressof(originalTuple)));
+		REQUIRE(!storedTuple->Compare(std::addressof(tuple)));
 	}
 
 	SECTION("invalid Binding request is replied with an error and changes nothing")
@@ -319,7 +352,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		{
 			REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::ERROR_RESPONSE);
 			REQUIRE(listener.sentPacketErrorCode == errorCode);
-			REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::NEW);
+			REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::NEW);
 			REQUIRE(!iceServer.IsValidTuple(std::addressof(tuple)));
 			REQUIRE(listener.tupleAddedCount == 0);
 		};
@@ -393,14 +426,16 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		processRequest(
 		  iceServer, tuple1, usernameFragment, password, /*useCandidate*/ true, /*nomination*/ 1);
 
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::COMPLETED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::COMPLETED);
 		REQUIRE(isSelectedTuple(iceServer, tuple1));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 1);
 
 		// Higher nomination on another tuple.
 		processRequest(
 		  iceServer, tuple2, usernameFragment, password, /*useCandidate*/ true, /*nomination*/ 2);
 
 		REQUIRE(isSelectedTuple(iceServer, tuple2));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 2);
 
 		// Equal nomination is ignored, even with USE-CANDIDATE.
 		processRequest(
@@ -408,6 +443,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::SUCCESS_RESPONSE);
 		REQUIRE(isSelectedTuple(iceServer, tuple2));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 2);
 
 		// Lower nomination is ignored, even with USE-CANDIDATE.
 		processRequest(
@@ -415,6 +451,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::SUCCESS_RESPONSE);
 		REQUIRE(isSelectedTuple(iceServer, tuple2));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 2);
 
 		// USE-CANDIDATE without nomination is a regular nomination.
 		processRequest(
@@ -426,8 +463,21 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		  /*nomination*/ std::nullopt);
 
 		REQUIRE(isSelectedTuple(iceServer, tuple1));
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::COMPLETED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::COMPLETED);
 		REQUIRE(listener.completedCount == 1);
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 3);
+
+		// Nominating the selected tuple again is not a change.
+		processRequest(
+		  iceServer,
+		  tuple1,
+		  usernameFragment,
+		  password,
+		  /*useCandidate*/ true,
+		  /*nomination*/ std::nullopt);
+
+		REQUIRE(isSelectedTuple(iceServer, tuple1));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 3);
 	}
 
 	SECTION("nomination not higher than the current one does not move from 'connected' to 'completed'")
@@ -449,13 +499,13 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		  /*useCandidate*/ false,
 		  /*nomination*/ std::nullopt);
 
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 
 		// Nomination 0 is not higher than the initial one.
 		processRequest(
 		  iceServer, tuple2, usernameFragment, password, /*useCandidate*/ true, /*nomination*/ 0);
 
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 		REQUIRE(isSelectedTuple(iceServer, tuple1));
 		REQUIRE(iceServer.IsValidTuple(std::addressof(tuple2)));
 		REQUIRE(listener.completedCount == 0);
@@ -463,7 +513,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		processRequest(
 		  iceServer, tuple2, usernameFragment, password, /*useCandidate*/ true, /*nomination*/ 1);
 
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::COMPLETED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::COMPLETED);
 		REQUIRE(isSelectedTuple(iceServer, tuple2));
 		REQUIRE(listener.completedCount == 1);
 	}
@@ -498,37 +548,47 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(timer != nullptr);
 		REQUIRE(isSelectedTuple(iceServer, tuple1));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 1);
+		REQUIRE(iceServer.GetTuples().size() == 2);
 
 		iceServer.RemoveTuple(std::addressof(tuple1));
 
 		REQUIRE(listener.tupleRemovedCount == 1);
+		REQUIRE(iceServer.GetTuples().size() == 1);
 		REQUIRE(!iceServer.IsValidTuple(std::addressof(tuple1)));
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 		REQUIRE(isSelectedTuple(iceServer, tuple2));
+		// Going from one selected tuple to another is a single change.
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 2);
 		REQUIRE(timer->IsActive());
 
 		iceServer.RemoveTuple(std::addressof(tuple2));
 
 		REQUIRE(listener.tupleRemovedCount == 2);
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::DISCONNECTED);
+		REQUIRE(iceServer.GetTuples().empty());
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::DISCONNECTED);
 		REQUIRE(listener.disconnectedCount == 1);
 		REQUIRE(iceServer.GetSelectedTuple() == nullptr);
+		// Going from a selected tuple to none is a change too.
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 3);
 		REQUIRE(!timer->IsActive());
 	}
 
-	SECTION("too many tuples removes the oldest non selected one")
+	SECTION("too many tuples removes the oldest non-selected one")
 	{
 		std::vector<sockaddr_storage> remoteAddresses;
-		std::vector<RTC::TransportTuple> tuples;
+		// NOTE: A tuple cannot be copied, and `std::deque::emplace_back()` never
+		// moves the tuples already in it.
+		std::deque<RTC::TransportTuple> tuples;
 
 		// Reserve so that the tuples do not point to moved addresses.
 		remoteAddresses.reserve(TooManyTuples);
-		tuples.reserve(TooManyTuples);
 
 		for (size_t idx{ 0 }; idx < TooManyTuples; ++idx)
 		{
 			remoteAddresses.push_back(makeRemoteAddress(static_cast<uint16_t>(10001 + idx)));
-			tuples.push_back(makeTuple(remoteAddresses.back()));
+			tuples.emplace_back(
+			  nullptr, reinterpret_cast<const sockaddr*>(std::addressof(remoteAddresses.back())));
 		}
 
 		RTC::ICE::IceServer iceServer(
@@ -547,6 +607,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(listener.tupleAddedCount == TooManyTuples);
 		REQUIRE(listener.tupleRemovedCount == 1);
+		REQUIRE(iceServer.GetTuples().size() == TooManyTuples - 1);
 
 		// The first tuple is the selected one, so the second one is removed.
 		REQUIRE(isSelectedTuple(iceServer, tuples.at(0)));
@@ -581,6 +642,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		auto* const timer = shared.GetTimer(ConsentCheckTimerLabel);
 
 		REQUIRE(timer != nullptr);
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 1);
 
 		// Each Binding request restarts the consent timeout.
 		nowUs += 20 * 1000 * 1000;
@@ -598,16 +660,17 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		nowUs += 20 * 1000 * 1000;
 
 		REQUIRE(!timer->EvaluateHasExpired());
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::COMPLETED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::COMPLETED);
 
 		nowUs += 10 * 1000 * 1000;
 
 		REQUIRE(timer->EvaluateHasExpired());
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::DISCONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::DISCONNECTED);
 		REQUIRE(listener.disconnectedCount == 1);
 		REQUIRE(listener.tupleRemovedCount == 1);
 		REQUIRE(!iceServer.IsValidTuple(std::addressof(tuple)));
 		REQUIRE(iceServer.GetSelectedTuple() == nullptr);
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 2);
 		REQUIRE(!timer->IsActive());
 
 		// A new Binding request connects again.
@@ -619,9 +682,10 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 		  /*useCandidate*/ false,
 		  /*nomination*/ std::nullopt);
 
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 		REQUIRE(listener.connectedCount == 1);
 		REQUIRE(isSelectedTuple(iceServer, tuple));
+		REQUIRE(iceServer.GetSelectedTupleChanges() == 3);
 		REQUIRE(timer->IsActive());
 	}
 
@@ -648,7 +712,7 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 			  /*useCandidate*/ false,
 			  /*nomination*/ std::nullopt);
 
-			REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+			REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 
 			const auto* const timer = shared.GetTimer(ConsentCheckTimerLabel);
 
@@ -732,6 +796,6 @@ SCENARIO("ICE IceServer", "[ice][iceserver]")
 
 		REQUIRE(listener.sentPacketClass == RTC::ICE::StunPacket::Class::ERROR_RESPONSE);
 		REQUIRE(listener.sentPacketErrorCode == 401);
-		REQUIRE(iceServer.GetState() == RTC::ICE::IceServer::IceState::CONNECTED);
+		REQUIRE(iceServer.GetState() == RTC::ICE::Types::IceState::CONNECTED);
 	}
 }

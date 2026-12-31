@@ -10,24 +10,21 @@ namespace RTC
 {
 	/* Instance methods. */
 
-	flatbuffers::Offset<FBS::Transport::SctpListener> SctpListener::FillBuffer(
+	flatbuffers::Offset<FBS::RTC::SctpListenerDump> SctpListener::FillBuffer(
 	  flatbuffers::FlatBufferBuilder& builder) const
 	{
 		MS_TRACE();
 
 		// Add streamIdTable.
-		std::vector<flatbuffers::Offset<FBS::Common::Uint16String>> streamIdTable;
+		std::vector<flatbuffers::Offset<FBS::RTC::SctpListenerStreamIdEntry>> streamIdTable;
 
-		for (const auto& kv : this->streamIdTable)
+		for (const auto& [streamId, dataProducer] : this->streamIdTable)
 		{
-			const auto streamId      = kv.first;
-			const auto* dataProducer = kv.second;
-
 			streamIdTable.emplace_back(
-			  FBS::Common::CreateUint16StringDirect(builder, streamId, dataProducer->id.c_str()));
+			  FBS::RTC::CreateSctpListenerStreamIdEntryDirect(builder, streamId, dataProducer->id.c_str()));
 		}
 
-		return FBS::Transport::CreateSctpListenerDirect(builder, std::addressof(streamIdTable));
+		return FBS::RTC::CreateSctpListenerDumpDirect(builder, std::addressof(streamIdTable));
 	}
 
 	void SctpListener::AddDataProducer(RTC::DataProducer* dataProducer)
@@ -36,7 +33,7 @@ namespace RTC
 
 		const auto& sctpParameters = dataProducer->GetSctpStreamParameters();
 
-		// Add entries into the streamIdTable.
+		// Add entries into `streamIdTable`.
 		const uint16_t streamId = sctpParameters.streamId;
 
 		if (!this->streamIdTable.contains(streamId))
@@ -56,7 +53,7 @@ namespace RTC
 		// Remove from the listener table all entries pointing to the DataProducer.
 		for (auto it = this->streamIdTable.begin(); it != this->streamIdTable.end();)
 		{
-			const RTC::DataProducer* tableDataProducer = it->second;
+			const RTC::DataProducer* const tableDataProducer = it->second;
 
 			if (tableDataProducer == dataProducer)
 			{
@@ -69,7 +66,7 @@ namespace RTC
 		}
 	}
 
-	RTC::DataProducer* SctpListener::GetDataProducer(uint16_t streamId)
+	RTC::DataProducer* SctpListener::GetDataProducer(uint16_t streamId) const
 	{
 		MS_TRACE();
 

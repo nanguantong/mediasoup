@@ -19,12 +19,12 @@ namespace RTC
 
 			Capabilities capabilities{};
 
-			const auto* remoteSupportedExtensionsParameter =
-			  remoteChunk->template GetFirstParameterOfType<SupportedExtensionsParameter>();
-			const auto* remoteForwardTsnSupportedParameter =
-			  remoteChunk->template GetFirstParameterOfType<ForwardTsnSupportedParameter>();
-			const auto* remoteZeroChecksumAcceptableParameter =
-			  remoteChunk->template GetFirstParameterOfType<ZeroChecksumAcceptableParameter>();
+			const auto* const remoteSupportedExtensionsParameter =
+			  remoteChunk->GetFirstParameterOfType<SupportedExtensionsParameter>();
+			const auto* const remoteForwardTsnSupportedParameter =
+			  remoteChunk->GetFirstParameterOfType<ForwardTsnSupportedParameter>();
+			const auto* const remoteZeroChecksumAcceptableParameter =
+			  remoteChunk->GetFirstParameterOfType<ZeroChecksumAcceptableParameter>();
 
 			// Streams announced by the remote endpoint in its INIT or INIT-ACK chunk.
 			capabilities.maxOutboundStreams = remoteChunk->GetNumberOfOutboundStreams();
@@ -57,7 +57,7 @@ namespace RTC
 			    ? remoteZeroChecksumAcceptableParameter->GetAlternateErrorDetectionMethod()
 			    : ZeroChecksumAcceptableParameter::AlternateErrorDetectionMethod::NONE;
 
-			// NOTE: No need to std::move(). Copy elision (RVO) is used for free in GCC
+			// NOTE: No need to `std::move()`. Copy elision (RVO) is used for free in GCC
 			// and clang in C++17 or higher.
 			return capabilities;
 		}
@@ -68,6 +68,10 @@ namespace RTC
 		{
 			MS_TRACE();
 
+			const auto zeroChecksumAlternateErrorDetectionMethodStringView =
+			  ZeroChecksumAcceptableParameter::AlternateErrorDetectionMethodToString(
+			    this->zeroChecksumAlternateErrorDetectionMethod);
+
 			MS_DUMP_CLEAN(indentation, "<SCTP::Capabilities>");
 			MS_DUMP_CLEAN(indentation, "  max outbound streams: %" PRIu16, this->maxOutboundStreams);
 			MS_DUMP_CLEAN(indentation, "  max inbound streams: %" PRIu16, this->maxInboundStreams);
@@ -77,11 +81,10 @@ namespace RTC
 			MS_DUMP_CLEAN(indentation, "  re-config: %s", this->reConfig ? "yes" : "no");
 			MS_DUMP_CLEAN(
 			  indentation,
-			  "  zero checksum alternate error detection method: 0x%08" PRIX32 " (%s)",
+			  "  zero checksum alternate error detection method: 0x%08" PRIX32 " (%.*s)",
 			  static_cast<uint32_t>(this->zeroChecksumAlternateErrorDetectionMethod),
-			  ZeroChecksumAcceptableParameter::AlternateErrorDetectionMethodToString(
-			    this->zeroChecksumAlternateErrorDetectionMethod)
-			    .c_str());
+			  static_cast<int>(zeroChecksumAlternateErrorDetectionMethodStringView.size()),
+			  zeroChecksumAlternateErrorDetectionMethodStringView.data());
 			MS_DUMP_CLEAN(indentation, "</SCTP::Capabilities>");
 		}
 	} // namespace SCTP

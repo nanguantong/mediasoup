@@ -14,7 +14,7 @@ static constexpr int ListenBacklog{ 512 };
 
 // libuv imposes the callback signature.
 // NOLINTNEXTLINE(misc-const-correctness)
-inline static void onConnection(uv_stream_t* handle, int status)
+static void onConnection(uv_stream_t* handle, int status)
 {
 	MS_TRACE();
 
@@ -26,7 +26,7 @@ inline static void onConnection(uv_stream_t* handle, int status)
 	}
 }
 
-inline static void onCloseTcp(uv_handle_t* handle)
+static void onCloseTcp(uv_handle_t* handle)
 {
 	MS_TRACE();
 
@@ -81,7 +81,6 @@ void TcpServerHandle::Dump(int indentation) const
 	MS_DUMP_CLEAN(indentation, "  local IP: %s", this->localIp.c_str());
 	MS_DUMP_CLEAN(indentation, "  local port: %" PRIu16, static_cast<uint16_t>(this->localPort));
 	MS_DUMP_CLEAN(indentation, "  num connections: %zu", this->connections.size());
-	MS_DUMP_CLEAN(indentation, "  closed: %s", this->closed ? "yes" : "no");
 	MS_DUMP_CLEAN(indentation, "</TcpServerHandle>");
 }
 
@@ -191,8 +190,8 @@ void TcpServerHandle::AcceptTcpConnection(std::unique_ptr<TcpConnectionHandle> c
 	}
 
 	// Store it.
-	// NOTE: std::move() is just a cast, the unique_ptr is moved inside
-	// try_emplace(), once connection.get() has already been evaluated.
+	// NOTE: `std::move()` is just a cast, the `unique_ptr` is moved inside
+	// `try_emplace()`, once `connection.get()` has already been evaluated.
 	this->connections.try_emplace(connection.get(), std::move(connection));
 }
 
@@ -207,7 +206,7 @@ void TcpServerHandle::InternalClose()
 
 	this->closed = true;
 
-	// Tell the UV handle that the TcpServerHandle has been closed.
+	// Tell the UV handle that the `TcpServerHandle` has been closed.
 	this->uvHandle->data = nullptr;
 
 	MS_DEBUG_DEV("closing %zu active connections", this->connections.size());
@@ -242,7 +241,7 @@ bool TcpServerHandle::SetLocalAddress()
 	return true;
 }
 
-inline void TcpServerHandle::OnUvConnection(int status)
+void TcpServerHandle::OnUvConnection(int status)
 {
 	MS_TRACE();
 
@@ -262,7 +261,7 @@ inline void TcpServerHandle::OnUvConnection(int status)
 	UserOnTcpConnectionAlloc();
 }
 
-inline void TcpServerHandle::OnTcpConnectionClosed(TcpConnectionHandle* connection)
+void TcpServerHandle::OnTcpConnectionClosed(TcpConnectionHandle* connection)
 {
 	MS_TRACE();
 

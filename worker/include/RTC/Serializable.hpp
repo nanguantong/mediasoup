@@ -36,7 +36,7 @@ namespace RTC
 		 * @param bufferLength - Buffer length.
 		 *
 		 * @remarks
-		 * - In same cases, `bufferLength` is the exact length of the Serializable
+		 * - In some cases, `bufferLength` is the exact length of the Serializable
 		 *   and in other cases `bufferLength` is the maximum length that the
 		 *   Serializable can take.
 		 * - Always use `GetLength()` to obtain the exact length of the
@@ -81,9 +81,11 @@ namespace RTC
 		}
 
 		/**
-		 * Current available length of the Serializable.
+		 * Length (in bytes) of the free space of the buffer, after the current
+		 * content of the Serializable. It's what the Serializable can still grow
+		 * within its buffer.
 		 */
-		virtual size_t GetAvailableLength() const final
+		virtual size_t GetAvailableBufferLength() const final
 		{
 			return this->bufferLength - this->length;
 		}
@@ -124,6 +126,8 @@ namespace RTC
 		 *   Serializable (see `NeedsConsolidation()`).
 		 * - MediaSoupError - If given `bufferLength` is lower than the current
 		 *   exact length of the Serializable.
+		 * - MediaSoupError - If given `buffer` shares memory with the buffer of
+		 *   the Serializable.
 		 */
 		virtual Serializable* Clone(uint8_t* buffer, size_t bufferLength) const = 0;
 
@@ -249,6 +253,8 @@ namespace RTC
 		 *   Serializable (see `NeedsConsolidation()`).
 		 * - MediaSoupError - If the buffer length of the given `serializable` is
 		 *   too small.
+		 * - MediaSoupError - If the buffer of the given `serializable` shares
+		 *   memory with the buffer of this Serializable.
 		 */
 		virtual void CloneInto(Serializable* serializable) const;
 
@@ -293,22 +299,34 @@ namespace RTC
 		virtual void AssertDoesNotNeedConsolidation() const final;
 
 	private:
-		// Buffer holding the Serializable content.
+		/**
+		 * Buffer holding the Serializable content.
+		 */
 		uint8_t* buffer;
-		// Length of the buffer. This is the maximum length the Serializable can
-		// take.
+		/**
+		 * Length of the buffer. This is the maximum length the Serializable can
+		 * take.
+		 */
 		size_t bufferLength;
-		// Serializable current exact length (includes padding bytes).
+		/**
+		 * Serializable current exact length (includes padding bytes).
+		 */
 		size_t length{ 0 };
-		// Event listener invoked when the current buffer is released (no longer
-		// used by this Serializable).
+		/**
+		 * Event listener invoked when the current buffer is released (no longer
+		 * used by this Serializable).
+		 */
 		const BufferReleasedListener* bufferReleasedListener{ nullptr };
-		// Event listener invoked when the Serializable is consolidated or
-		// discarded. It's removed by the const `Consolidate()` and `Discard()`
-		// methods before invoking it.
+		/**
+		 * Event listener invoked when the Serializable is consolidated or
+		 * discarded. It's removed by the const `Consolidate()` and `Discard()`
+		 * methods before invoking it.
+		 */
 		mutable BuildInPlaceListener buildInPlaceListener;
-		// Whether some item is being built in place within this Serializable and
-		// `Consolidate()` or `Discard()` wasn't invoked on it yet.
+		/**
+		 * Whether some item is being built in place within this Serializable and
+		 * `Consolidate()` or `Discard()` wasn't invoked on it yet.
+		 */
 		bool needsConsolidation{ false };
 	};
 } // namespace RTC

@@ -10,10 +10,13 @@ namespace RTC
 {
 	namespace RTP
 	{
-		// Special container that stores `Item`* elements addressable by their `uint16_t`
-		// sequence number, while only taking as little memory as necessary to store
-		// the range covering a maximum of `MaxRetransmissionDelayForVideoMs` or
-		//  `MaxRetransmissionDelayForAudioMs` ms.
+		/**
+		 * Special container that stores `Item` elements addressable by their
+		 * `uint16_t` sequence number, while only taking as little memory as
+		 * necessary to store the range covering a maximum of
+		 * `MaxRetransmissionDelayForVideoMs` or `MaxRetransmissionDelayForAudioMs`
+		 * ms.
+		 */
 		class RetransmissionBuffer
 		{
 		public:
@@ -23,7 +26,7 @@ namespace RTC
 				 * Original packet.
 				 *
 				 * @remarks
-				 * - Insert() leaves it empty and returns the item so that the caller
+				 * - `Insert()` leaves it empty and returns the item so that the caller
 				 *   fills it once the packet has been restored to its original state.
 				 */
 				std::shared_ptr<RTP::Packet> sharedPacket;
@@ -32,7 +35,7 @@ namespace RTC
 				 * that its retransmissions are rewritten the very same way.
 				 *
 				 * @remarks
-				 * - Insert() leaves it empty, as it does with the packet above. How the
+				 * - `Insert()` leaves it empty, as it does with the packet above. How the
 				 *   packet was rewritten is up to the Consumer, since one packet is
 				 *   given to all of them and each rewrites it its own way.
 				 */
@@ -68,27 +71,43 @@ namespace RTC
 			};
 
 		private:
-			static Item* CreateItem(const RTP::Packet* packet, int64_t nowMs);
+			static Item CreateItem(const RTP::Packet* packet, int64_t nowMs);
 
 		public:
-			RetransmissionBuffer(uint16_t maxItems, int64_t maxRetransmissionDelayMs, uint32_t clockRate);
-			~RetransmissionBuffer();
+			RetransmissionBuffer(
+			  uint16_t maxItems,
+			  uint16_t absoluteMaxItems,
+			  int64_t minRetentionMs,
+			  int64_t maxRetransmissionDelayMs,
+			  uint32_t clockRate);
 
 			void Dump(int indentation = 0) const;
-			Item* Get(uint16_t seq) const;
+
+			Item* Get(uint16_t seq);
+
 			/**
-			 * Insert the given packet into the buffer.
+			 * Insert the given packet into the buffer. Its seq is assumed to be
+			 * legitimate according to the content of the buffer. The packet is
+			 * discarded if too old, and also if its timestamp does not properly fit,
+			 * so that the items in the buffer are not only ordered by increasing seq
+			 * but also have incremental timestamps.
 			 *
 			 * @returns The inserted item, whose `sharedPacket` is still empty, or
 			 *   nullptr if the packet was not inserted.
 			 *
 			 * @remarks
 			 * - The returned item is owned by the buffer and is only valid until the
-			 *   next call that may evict items (Insert(), Clear() or the buffer
+			 *   next call that may evict items (`Insert()`, `Clear()` or the buffer
 			 *   destruction), so the caller must fill it right away.
+			 * - Once the buffer exceeds `maxItems`, only items stored more than
+			 *   `minRetentionMs` ago are removed. Once it would exceed
+			 *   `absoluteMaxItems`, the oldest items are removed regardless of when
+			 *   they were stored.
 			 */
 			Item* Insert(const RTP::Packet* packet, int64_t nowMs);
+
 			void Clear();
+
 			/**
 			 * Whether the given stored item was stored longer than the maximum
 			 * retransmission delay ago.
@@ -96,20 +115,42 @@ namespace RTC
 			bool IsTooOld(const Item* item, int64_t nowMs) const;
 
 		private:
-			Item* GetOldest() const;
-			Item* GetNewest() const;
+			const Item* GetOldest() const;
+
+			const Item* GetNewest() const;
+
 			void RemoveOldest();
-			void RemoveOldest(uint16_t numItems);
+
+			void RemoveOldest(size_t numItems);
+
 			bool ClearTooOldByTimestamp(uint32_t newestTimestamp);
+
 			bool IsTooOldTimestamp(uint32_t timestamp, uint32_t newestTimestamp) const;
 
 		protected:
-			// Make buffer protected for testing purposes.
-			std::deque<Item*> buffer;
+			/**
+			 * Make buffer protected for testing purposes.
+			 *
+			 * @remarks
+			 * - A blank slot (a seq that is not stored) is `std::nullopt`.
+			 */
+			std::deque<std::optional<Item>> buffer;
 
 		private:
-			// Given as argument.
+			/**
+			 * Number of items (blank slots included) above which items stored more
+			 * than `minRetentionMs` ago are removed.
+			 */
 			const uint16_t maxItems;
+			/**
+			 * Number of items (blank slots included) that the buffer never exceeds.
+			 */
+			const uint16_t absoluteMaxItems;
+			/**
+			 * Time during which a stored item is not removed for exceeding
+			 * `maxItems`.
+			 */
+			const int64_t minRetentionMs;
 			const int64_t maxRetransmissionDelayMs;
 			const uint32_t clockRate;
 		};

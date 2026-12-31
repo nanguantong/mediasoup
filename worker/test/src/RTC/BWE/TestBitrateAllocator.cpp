@@ -38,7 +38,8 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 			{
 				bitrateOptions.options.push_back(
 				  {
-				    .bitrate = this->bitrates.at(idx), .layers = { 0, static_cast<int16_t>(idx) }
+				    .bitrate = this->bitrates.at(idx),
+				    .layers  = { .spatial = 0, .temporal = static_cast<int16_t>(idx) }
         });
 			}
 
@@ -54,27 +55,36 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 			this->timesGivenAPoint++;
 		}
 
-		// Bitrate it ended the round at.
+		/**
+		 * Bitrate it ended the round at.
+		 */
 		int64_t GetBitrate() const
 		{
 			return this->bitrate;
 		}
 
-		// How often it was told to run at a point, so that a round that walks it
-		// through several of them is told from one that applies each one on the way.
+		/**
+		 * How often it was told to run at a point, so that a round that walks it
+		 * through several of them is told from one that applies each one on the
+		 * way.
+		 */
 		uint8_t GetTimesGivenAPoint() const
 		{
 			return this->timesGivenAPoint;
 		}
 
-		// Cap the application put on it, as an index into the bitrates.
+		/**
+		 * Cap the application put on it, as an index into the bitrates.
+		 */
 		void SetMaxPoint(size_t maxPoint)
 		{
 			this->maxPoint = maxPoint;
 		}
 
-		// Where a previous round left it, as an index into the points it offers,
-		// zero being not sending anything.
+		/**
+		 * Where a previous round left it, as an index into the points it offers,
+		 * zero being not sending anything.
+		 */
 		void SetCurrentOption(size_t currentOption)
 		{
 			this->currentOption = currentOption;
@@ -86,12 +96,12 @@ SCENARIO("BWE BitrateAllocator", "[bwe][bitrateallocator]")
 		const uint8_t weight;
 		const std::vector<int64_t> bitrates;
 		size_t maxPoint{ 0 };
-
-		// What it is running at, and which of its points that is, with no value
-		// while it has never been given any.
+		/**
+		 * What it is running at, and which of its points that is, with no value
+		 * while it has never been given any.
+		 */
 		int64_t bitrate{ 0 };
 		std::optional<size_t> currentOption;
-
 		uint8_t timesGivenAPoint{ 0 };
 	};
 

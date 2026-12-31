@@ -27,18 +27,29 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  # Allow clang-tidy-review to post its review comments on the PR.
+  pull-requests: write
+
 jobs:
   clang-tidy:
     runs-on: ubuntu-26.04
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: pip3 install --break-system-packages invoke
 
       - name: Install NPM worker development tools
         run: npm ci --prefix worker/scripts --foreground-scripts
+
+      - name: Get the files to analyze
+        id: tidy-include
+        run: |
+          include=$(npm run --silent tidy-review-include --prefix worker/scripts)
+          echo "include=${include}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Meson build (generates compile_commands.json)
         working-directory: worker
@@ -56,7 +67,7 @@ jobs:
           clang_tidy_version: '23'
           lgtm_comment_body: ''
           extra_arguments: --quiet
-          include: 'worker/src/*.cpp,worker/src/**/*.cpp,worker/test/src/*.cpp,worker/test/src/**/*.cpp,worker/fuzzer/src/*.cpp,worker/fuzzer/src/**/*.cpp,worker/mocks/src/*.cpp,worker/mocks/src/**/*.cpp'
+          include: ${{ steps.tidy-include.outputs.include }}
 
       # Uploads an artifact containing clang_fixes.json.
       - uses: ZedThree/clang-tidy-review/upload@v0.23.1

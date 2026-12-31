@@ -10,9 +10,15 @@
 #include "RTC/RTCP/packet/SenderReportPacket.hpp"
 #include "RTC/RTCP/packet/extendedReports/DlrrExtendedReport.hpp"
 #include "RTC/RTP/Codecs/DependencyDescriptor.hpp"
+#include "RTC/RTP/Codecs/PictureIdUnwrapper.hpp"
+#include "RTC/RTP/Packet.hpp"
+#include "RTC/RTP/RtpRateCalculator.hpp"
 #include "RTC/RTP/RtpStream.hpp"
-#include "RTC/RateCalculator.hpp"
+#include "RTC/RTP/RtxStreamRecv.hpp"
+#include "RTC/StatsCollector.hpp"
 #include "Utils.hpp"
+#include <flatbuffers/flatbuffer_builder.h>
+#include <string>
 #include <vector>
 
 namespace RTC
@@ -26,7 +32,7 @@ namespace RTC
 		public:
 			/**
 			 * How far the RTP timestamp of a packet may be from the last received
-			 * `abs-capture-time` RTP header extension for its capture instant to still be
+			 * 'abs-capture-time' RTP header extension for its capture instant to still be
 			 * interpolated from it (ms).
 			 *
 			 * @remarks
@@ -46,11 +52,13 @@ namespace RTC
 			public:
 				virtual void OnRtpStreamSendRtcpPacket(
 				  RTP::RtpStreamRecv* rtpStream, const RTC::RTCP::Packet* packet) = 0;
+
 				/**
-				 * Obtains the worst remote fraction lost of all the RtpStreamSend
-				 * streams consuming this RtpStreamRecv.
+				 * Obtains the worst remote fraction lost of all the `RtpStreamSend`
+				 * streams consuming this `RtpStreamRecv`.
 				 */
 				virtual uint8_t OnRtpStreamNeedWorstRemoteFractionLost(RTP::RtpStreamRecv* rtpStream) = 0;
+
 				/**
 				 * A spatial layer of this stream started or stopped carrying traffic, so
 				 * whoever chose a target layer out of them must choose again.
@@ -61,6 +69,7 @@ namespace RTC
 				 */
 				virtual void OnRtpStreamSpatialLayerActivityChanged(
 				  RTP::RtpStreamRecv* rtpStream, uint8_t spatialLayer, bool isActive) = 0;
+
 				/**
 				 * The sender restarted the stream, whose first packet was discarded on
 				 * the way, so it may need a key frame.
@@ -69,6 +78,7 @@ namespace RTC
 				 *   processed at codec level.
 				 */
 				virtual void OnRtpStreamRestarted(RTP::RtpStreamRecv* rtpStream, const RTP::Packet* packet) = 0;
+
 				/**
 				 * The stream lost more packets than NACK can request, so it needs a key
 				 * frame.
@@ -131,7 +141,7 @@ namespace RTC
 				uint64_t GetBytes() const;
 
 			private:
-				std::vector<std::vector<RTC::RtpDataCounter>> spatialLayerCounters;
+				std::vector<std::vector<RTC::RTP::RtpRateCalculator>> spatialLayerCounters;
 			};
 
 		private:
@@ -152,7 +162,7 @@ namespace RTC
 			};
 
 			/**
-			 * Capture instant carried by an `abs-capture-time` RTP header extension, together
+			 * Capture instant carried by an 'abs-capture-time' RTP header extension, together
 			 * with the RTP timestamp it refers to.
 			 */
 			struct AbsCaptureTime
@@ -178,12 +188,36 @@ namespace RTC
 			~RtpStreamRecv() override;
 
 		public:
-			flatbuffers::Offset<FBS::RtpStream::Stats> FillBufferStats(
-			  flatbuffers::FlatBufferBuilder& builder) override;
+			/**
+			 * Adds the inbound-rtp stats object of this stream and, once a Sender
+			 * Report has been received, its remote-outbound-rtp stats object.
+			 *
+			 * @param timestamp - Time of the stats, in milliseconds since the Unix
+			 *   epoch.
+			 * @param transportStatsId - Id of the transport stats object of the
+			 *   Transport the stream is received on.
+			 * @param codecStatsId - Id of the codec stats object of the stream.
+			 * @param mid - MID of the Producer, empty if it has none.
+			 */
+			void FillBufferStats(
+			  flatbuffers::FlatBufferBuilder& builder,
+			  RTC::StatsCollector& statsCollector,
+			  int64_t timestamp,
+			  const std::string& transportStatsId,
+			  const std::string& codecStatsId,
+			  const std::string& mid);
+
+			void SetRtx(uint8_t payloadType, uint32_t ssrc) override;
 
 			bool ReceivePacket(RTP::Packet* packet, int64_t receivedAtUs);
 
 			bool ReceiveRtxPacket(RTP::Packet* packet, int64_t receivedAtUs);
+
+			/**
+			 * Count a SRTP packet of this stream, or of its RTX stream, that failed to
+			 * be decrypted.
+			 */
+			void ReceivePacketFailedDecryption();
 
 			/**
 			 * Whether this stream has something to tell in a report block, which is
@@ -193,8 +227,8 @@ namespace RTC
 			{
 				// Nothing to report about if no RTP packet has been received yet, or if
 				// none has been received for too long.
-				return this->lastPacketReceivedAtUs.has_value() &&
-				       Utils::Time::TimeUsToMs(nowUs - this->lastPacketReceivedAtUs.value()) <
+				return this->lastPacketAtUs.has_value() &&
+				       Utils::Time::TimeUsToMs(nowUs - this->lastPacketAtUs.value()) <
 				         RTC::Consts::RtcpReportBlockTimeoutMs;
 			}
 
@@ -240,6 +274,23 @@ namespace RTC
 			  const RTC::RTCP::SenderReportPacket* senderReportPacket, int64_t receivedAtUs);
 
 			/**
+			 * The sender of this stream announced with a RTCP BYE that it left, so
+			 * the stream becomes inactive with score 0, nothing known about the
+			 * sender is valid anymore and Receiver Reports stop carrying a report
+			 * block about it.
+			 *
+			 * @remarks
+			 * - No RTP packet of this stream is expected afterwards. If one arrives
+			 *   anyway, it activates the stream again as any RTP packet does.
+			 */
+			void ReceiveRtcpBye();
+
+			/**
+			 * Same as `ReceiveRtcpBye()`, for the RTX stream of this stream.
+			 */
+			void ReceiveRtxRtcpBye();
+
+			/**
 			 * @returns Round trip time just measured (ms), or no value if this DLRR
 			 *   sub-block refers to no Receiver Reference Time to measure it against.
 			 */
@@ -269,13 +320,13 @@ namespace RTC
 
 			/**
 			 * Capture instant of the given RTP timestamp, expressed in the remote sender's
-			 * wall clock, interpolated from the last received `abs-capture-time` RTP header
+			 * wall clock, interpolated from the last received 'abs-capture-time' RTP header
 			 * extension.
 			 *
 			 * @param ts - RTP timestamp whose capture instant is wanted.
 			 *
 			 * @returns No value if no such extension has been received, or if the given RTP
-			 * timestamp is too far away from the one it referred to.
+			 *   timestamp is too far away from the one it referred to.
 			 */
 			std::optional<int64_t> GetRemoteCaptureAtUsFromAbsCaptureTime(uint32_t ts) const;
 
@@ -300,7 +351,7 @@ namespace RTC
 			 * @param ts - RTP timestamp whose capture instant is wanted.
 			 *
 			 * @returns No value if no Sender Report has been received, or if the given RTP
-			 * timestamp is too far away from the one it reported.
+			 *   timestamp is too far away from the one it reported.
 			 */
 			std::optional<int64_t> GetRemoteCaptureAtUsFromSenderReport(uint32_t ts) const;
 
@@ -390,66 +441,160 @@ namespace RTC
 			std::optional<int64_t> InterpolateRemoteCaptureAtUs(
 			  int64_t referenceNtpUs, uint32_t referenceTs, uint32_t ts, int64_t maxDistanceUs) const;
 
-			/* Pure virtual methods inherited from RTP::RtpStream. */
-		public:
+		protected:
+			// Pure virtual methods inherited from RTP::RtpStream.
+
 			void UserOnSequenceNumberReset() override;
 
-			/* Virtual methods inherited from RTP::RtpStream. */
 		protected:
+			// Virtual methods inherited from RTP::RtpStream.
+
 			bool IsRequestedRetransmission(const RTP::Packet* packet) const override;
 
-			/* Pure virtual methods inherited from TimerHandleInterface. */
-		protected:
+		public:
+			// Pure virtual methods inherited from TimerHandleInterface.
+
 			void OnTimer(TimerHandleInterface* timer) override;
 
-			/* Pure virtual methods inherited from RTC::NackGenerator. */
-		protected:
+		public:
+			// Pure virtual methods inherited from RTC::NackGenerator.
+
 			void OnNackGeneratorNackRequired(const std::vector<uint16_t>& seqNumbers) override;
 
 			void OnNackGeneratorKeyFrameRequired() override;
 
 		private:
-			// Passed by argument.
 			const bool useRtpInactivityCheck;
-			// Others.
-			// Packets expected at last interval.
-			// NOTE: As wide as GetExpectedPackets(), which wraps with the sequence
-			// number, so that the difference against it is taken in its own width.
+			/**
+			 * Packets expected at last interval.
+			 *
+			 * NOTE: As wide as `GetExpectedPackets()`, which wraps with the sequence
+			 * number, so that the difference against it is taken in its own width.
+			 */
 			uint32_t expectedPrior{ 0 };
-			// Packets expected at last interval for score calculation.
+			/**
+			 * Packets expected at last interval for score calculation.
+			 */
 			uint32_t expectedPriorScore{ 0 };
-			// Packets received at last interval.
-			// NOTE: As wide as the counter it snapshots, which does not wrap, so that
-			// the difference against it stays exact however long the stream runs.
+			/**
+			 * Packets received at last interval.
+			 *
+			 * NOTE: As wide as the counter it snapshots, which does not wrap, so that
+			 * the difference against it stays exact however long the stream runs.
+			 */
 			uint64_t receivedPrior{ 0 };
-			// Packets received at last interval for score calculation.
+			/**
+			 * Packets received at last interval for score calculation.
+			 */
 			uint64_t receivedPriorScore{ 0 };
-			// Timing data of the most recent Sender Report received.
+			/**
+			 * Packets retransmitted at last interval for score calculation.
+			 */
+			uint64_t retransmittedPriorScore{ 0 };
+			/**
+			 * Packets repaired at last interval for score calculation.
+			 */
+			uint64_t repairedPriorScore{ 0 };
+			/**
+			 * Timing data of the most recent Sender Report received.
+			 */
 			std::optional<SenderReportTiming> lastSenderReportTiming;
-			// Local time at which the last valid RTP packet arrived.
-			std::optional<int64_t> lastPacketReceivedAtUs;
-			// Most recent `abs-capture-time` RTP header extension received.
+			/**
+			 * Sender's packet count of the most recent Sender Report received.
+			 */
+			uint32_t lastSenderReportPacketCount{ 0 };
+			/**
+			 * Sender's octet count of the most recent Sender Report received.
+			 */
+			uint32_t lastSenderReportOctetCount{ 0 };
+			/**
+			 * Number of Sender Reports received.
+			 */
+			uint64_t senderReportsCount{ 0 };
+			/**
+			 * Local time at which the last valid RTP packet arrived.
+			 */
+			std::optional<int64_t> lastPacketAtUs;
+			/**
+			 * Most recent 'abs-capture-time' RTP header extension received.
+			 */
 			std::optional<AbsCaptureTime> lastAbsCaptureTime;
-			// Relative transit time for prev packet.
+			/**
+			 * Relative transit time for prev packet.
+			 */
 			int32_t transit{ 0 };
 			uint8_t firSeqNumber{ 0 };
-			int32_t reportedPacketsLost{ 0 };
-			// Only created if NACK is enabled.
+			int64_t reportedPacketsLost{ 0 };
+			/**
+			 * Only created if NACK is enabled.
+			 */
 			const std::unique_ptr<RTC::NackGenerator> nackGenerator;
+			/**
+			 * Only created by `SetRtx()`.
+			 */
+			std::unique_ptr<RTP::RtxStreamRecv> rtxStream;
 			const std::unique_ptr<TimerHandleInterface> inactivityCheckPeriodicTimer;
 			bool inactive{ false };
-			// Whether the packet being received made the stream restart.
+			/**
+			 * Whether the packet being received made the stream restart.
+			 */
 			bool restarted{ false };
 			const std::unique_ptr<TimerHandleInterface> spatialLayersActivityCheckPeriodicTimer;
-			// Whether each spatial layer was carrying traffic at the latest check.
-			// Empty unless this stream has more than a spatial layer.
+			/**
+			 * Whether each spatial layer was carrying traffic at the latest check.
+			 * Empty unless this stream has more than a spatial layer.
+			 */
 			std::vector<bool> spatialLayersActivity;
-			// Valid media + valid RTX.
+			/**
+			 * Media packets that are forwarded, each one counted once whether it
+			 * arrives in the media stream or recovered by RTX, per spatial and temporal
+			 * layer.
+			 *
+			 * @remarks
+			 * - It measures the bitrate of the media of each layer, so a RTX packet
+			 *   that recovers a packet already received is not counted again.
+			 */
 			TransmissionCounter transmissionCounter;
-			// Just valid media.
-			RTC::RtpDataCounter mediaTransmissionCounter;
-			// Template dependency structure for Dependency Descriptor.
+			/**
+			 * Just valid media.
+			 */
+			RTC::RTP::RtpRateCalculator mediaTransmissionCounter;
+			/**
+			 * Payload bytes, leaving out RTP headers and padding, of every media packet
+			 * whose sequence number is valid, whether it is forwarded or not.
+			 *
+			 * @remarks
+			 * - RTX packets are counted by the RTX stream.
+			 */
+			uint64_t payloadBytes{ 0 };
+			/**
+			 * RTP header and padding bytes of the same packets as `payloadBytes`.
+			 */
+			uint64_t headerBytes{ 0 };
+			/**
+			 * SRTP packets of this stream, or of its RTX stream, that failed to be
+			 * decrypted. They are not counted anywhere else.
+			 */
+			uint64_t packetsFailedDecryption{ 0 };
+			/**
+			 * Retransmissions received that can be forwarded. With RTX, every RTX
+			 * packet whose original packet passes the checks. Without RTX, only the
+			 * packets the `NackGenerator` had requested.
+			 */
+			uint64_t packetsRetransmitted{ 0 };
+			/**
+			 * Retransmissions received that recovered a packet not received before.
+			 */
+			uint64_t packetsRepaired{ 0 };
+			/**
+			 * Template dependency structure for Dependency Descriptor.
+			 */
 			RTP::Codecs::DependencyDescriptor::Context dependencyDescriptorContext;
+			/**
+			 * Extends the pictureIds of the codecs that carry one, so that a 7 bits
+			 * sequence does not look like it goes back every 128 pictures.
+			 */
+			RTP::Codecs::PictureIdUnwrapper pictureIdUnwrapper;
 		};
 	} // namespace RTP
 } // namespace RTC

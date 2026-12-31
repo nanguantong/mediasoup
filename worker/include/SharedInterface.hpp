@@ -2,9 +2,9 @@
 #define MS_SHARED_INTERFACE_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelMessageRegistratorInterface.hpp"
+#include "channel/ChannelMessageRegistratorInterface.hpp"
 // TODO: We should have a ChannelNotifierInterface class instead.
-#include "Channel/ChannelNotifier.hpp"
+#include "channel/ChannelNotifier.hpp"
 #include "handles/BackoffTimerHandleInterface.hpp"
 #include "handles/TimerHandleInterface.hpp"
 #include <string>
@@ -52,6 +52,11 @@ public:
 	 * Get current time in microseconds.
 	 */
 	virtual int64_t GetTimeUs() = 0;
+
+	/**
+	 * Get current time since the Unix epoch (ms).
+	 */
+	virtual int64_t GetTimeEpochMs() = 0;
 
 	/**
 	 * Get the time at which the current iteration of the event loop began (ms).

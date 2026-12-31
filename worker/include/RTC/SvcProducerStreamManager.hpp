@@ -11,14 +11,15 @@ namespace RTC
 	{
 	public:
 		SvcProducerStreamManager(
-		  const std::vector<RTC::RtpEncodingParameters>& consumableRtpEncodings,
+		  const std::vector<RTC::RTP::Types::RtpEncodingParameters>& consumableRtpEncodings,
 		  const RTC::ConsumerTypes::VideoLayers& preferredLayers,
 		  std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext,
-		  RTC::Media::Kind kind,
+		  RTC::RTP::Types::MediaKind kind,
 		  bool keyFrameSupported,
 		  Listener* listener,
 		  SharedInterface* shared);
 
+	public:
 		RTC::ConsumerTypes::VideoLayers GetTargetLayers() const override
 		{
 			return this->encodingContext->GetTargetLayers();
@@ -44,8 +45,6 @@ namespace RTC
 		{
 			return true;
 		}
-
-		bool IsActive() const override;
 
 		void ProducerRtpStream(RTC::RTP::RtpStreamRecv* rtpStream, uint32_t mappedSsrc) override;
 
@@ -89,8 +88,17 @@ namespace RTC
 
 		void OnResumed() override;
 
+#ifdef MS_TEST
+	public:
+#else
+	protected:
+#endif
+		bool IsActive() const override;
+
 	private:
-		// Producer RTP stream (single stream for SVC).
+		/**
+		 * Producer RTP stream (single stream for SVC).
+		 */
 		RTC::RTP::RtpStreamRecv* producerRtpStream{ nullptr };
 	};
 } // namespace RTC

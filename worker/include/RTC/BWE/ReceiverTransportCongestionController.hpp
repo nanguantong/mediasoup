@@ -10,7 +10,7 @@
 #include "RTC/RTCP/packet/RembPacket.hpp"
 #include "RTC/RTCP/packet/TransportWideCcPacket.hpp"
 #include "RTC/RTP/Packet.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "SharedInterface.hpp"
 #include <vector>
 
@@ -51,7 +51,7 @@ namespace RTC
 				 *   returns.
 				 */
 				virtual void OnReceiverTransportCongestionControllerSendRtcpPacket(
-				  ReceiverTransportCongestionController* receiverTransportCongestionControl,
+				  ReceiverTransportCongestionController* receiverTransportCongestionController,
 				  const RTC::RTCP::Packet* packet) = 0;
 			};
 
@@ -76,6 +76,7 @@ namespace RTC
 			~ReceiverTransportCongestionController() override = default;
 
 			ReceiverTransportCongestionController(const ReceiverTransportCongestionController&) = delete;
+
 			ReceiverTransportCongestionController& operator=(
 			  const ReceiverTransportCongestionController&) = delete;
 
@@ -92,7 +93,9 @@ namespace RTC
 			 *   transport-cc feedback tells the remote sender that the link lost it.
 			 */
 			void ReceiveRtpPacket(
-			  const RTC::RTP::Packet* packet, std::optional<RTC::Media::Kind> kind, int64_t receivedAtUs);
+			  const RTC::RTP::Packet* packet,
+			  std::optional<RTC::RTP::Types::MediaKind> kind,
+			  int64_t receivedAtUs);
 
 			/**
 			 * Feed the round trip time towards the remote senders, which bounds how
@@ -118,26 +121,28 @@ namespace RTC
 			 */
 			std::optional<int64_t> GetAvailableBitrate() const;
 
-			/* Pure virtual methods inherited from TransportWideCcFeedbackGenerator::Listener. */
 		public:
+			// Pure virtual methods inherited from TransportWideCcFeedbackGenerator::Listener.
+
 			void OnTransportWideCcFeedbackGeneratorSendPacket(
 			  TransportWideCcFeedbackGenerator* transportWideCcFeedbackGenerator,
 			  const RTC::RTCP::TransportWideCcPacket* packet) override;
 
-			/* Pure virtual methods inherited from RemoteBitrateEstimatorAbsSendTime::Listener. */
 		public:
+			// Pure virtual methods inherited from RemoteBitrateEstimatorAbsSendTime::Listener.
+
 			void OnRemoteBitrateEstimatorAbsSendTimeBitrateChanged(
 			  RemoteBitrateEstimatorAbsSendTime* remoteBitrateEstimator,
 			  const std::vector<uint32_t>& ssrcs,
 			  int64_t bitrate) override;
 
-			/* Pure virtual methods inherited from RembGenerator::Listener. */
 		public:
+			// Pure virtual methods inherited from RembGenerator::Listener.
+
 			void OnRembGeneratorSendPacket(
 			  RembGenerator* rembGenerator, const RTC::RTCP::RembPacket* packet) override;
 
 		private:
-			// Passed by argument.
 			Listener* const listener;
 			SharedInterface* const shared;
 			TransportWideCcFeedbackGenerator transportWideCcFeedbackGenerator;

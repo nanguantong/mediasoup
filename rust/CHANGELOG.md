@@ -2,12 +2,64 @@
 
 ### NEXT
 
+### 1.0.0
+
+- `SctpParameters`: Remove deprecated `os`, `mis` and `max_message_size` fields ([PR #2102](https://github.com/versatica/mediasoup/pull/2102)).
+- SCTP: Fix DataConsumer never getting 'bufferedamountlow' after 'sctpsendbufferfull' ([PR #2103](https://github.com/versatica/mediasoup/pull/2103)).
+- `WebRtcServer` and `WebRtcTransport`: Close TCP connections that do not become an ICE tuple within 10 seconds ([PR #2106](https://github.com/versatica/mediasoup/pull/2106)).
+- BWE: Include the SRTP auth tag in the per-packet overhead ([PR #2108](https://github.com/versatica/mediasoup/pull/2108)).
+- `WebRtcTransport`: Force the selected ICE tuple only on authenticated packets ([PR #2109](https://github.com/versatica/mediasoup/pull/2109)).
+- Worker: Changes and fixes for future new stats ([PR #2110](https://github.com/versatica/mediasoup/pull/2110)).
+- `TransportListenInfo`: Add `tcp_validation_timeout_ms` (default 10000): Time given to an accepted TCP connection to become an ICE tuple before it is closed, 0 disables it, ignored in UDP listen infos ([PR #2113](https://github.com/versatica/mediasoup/pull/2113)).
+- Fix MID extension usage when consuming with `pipe: true` ([PR #2115](https://github.com/versatica/mediasoup/pull/2115)).
+- Worker: Fix, consider subchannel overhead in pipe transports ([PR #2112](https://github.com/versatica/mediasoup/pull/2112)).
+- Huge types refactor ([PR #2120](https://github.com/versatica/mediasoup/pull/2120)).
+  - **Breaking change:** New W3C-like stats.
+  - **Breaking change:** Remove deprecated `WorkerSettings.rtc_port_range`. Use `port_range` in `TransportListenInfo` instead.
+  - **Breaking change:** Remove `rtcp_mux` from `PlainTransportOptions`. RTCP goes in its own port if and only if `rtcp_listen_info` is given.
+  - **Breaking change:** `PipeTransport::consume()` now takes `PipeConsumerOptions` (only `producer_id` and `app_data`, without `RtpCapabilities`).
+  - **Breaking change:** Rename `DataConsumer::producer_paused()` to `DataConsumer::data_producer_paused()`.
+  - **Breaking change:** `DirectDataProducer::send()` and `RegularDataConsumer::send()` now take a string or binary message and an optional PPID, which can be any PPID, not just WebRTC DataChannel ones (the WebRTC DataChannel one is used if not given).
+  - **Breaking change:** `DataConsumer::on_message()` handlers now receive the payload and the PPID as separate arguments, and any PPID is delivered, not just WebRTC DataChannel ones.
+  - Fix: `AudioLevelObserver::resume()` and `ActiveSpeakerObserver::resume()` called the `on_resume` callbacks when the observer was not paused, and did not call them when it was.
+  - Fix: The H264 `profile-level-id` selected when producing was discarded instead of being written into the Producer's RTP parameters, so neither the worker nor the Consumers got it.
+  - Fix: `WebRtcServer` callbacks for new WebRTC transports were only called for the first transport.
+  - Fix: Add missing `WebRtcServer::on_webrtc_transport_unhandled()`, called with the transport id when a WebRTC transport that uses the WebRTC server is closed.
+  - Fix: A channel request sent after dropping a Router, WebRtcServer, Transport, Producer, Consumer, DataProducer, DataConsumer or RTP observer could reach the worker before its close request (due to the `executor.spawn()` call used to send the close request).
+  - Fix: Pausing and resuming a pipe Consumer in quick succession could leave the pipe Producer in the other Router paused.
+  - Fix: Objects closed because their parent (Worker, Router, WebRtcServer, Transport, Producer, DataProducer) was closed now report `closed()` as `true` inside the parent close event handlers and right after them.
+  - Fix: Objects closed because their parent (Worker, Router, WebRtcServer, Transport) was closed now emit their close events before the parent's ones, as in Node.
+  - Fix: `Router::pipe_producer_to_router()` and `Router::pipe_data_producer_to_router()` no longer create two `PipeTransport` pairs when two Routers pipe to each other at the same time.
+  - Fix: Closing one `PipeTransport` of a pair created by `Router::pipe_*_to_router()` now closes the other one too.
+  - Fix: `Router::pipe_*_to_router()` now fails with `SameRouter` whenever the destination is the same Router, even without `keep_id`.
+  - Fix: `Router::pipe_producer_to_router()` now fails with `ProducerClosed` if the Producer is closed while being piped, and syncs the pause state of the pipe Producer if the Producer was paused or resumed meanwhile.
+  - Fix: `Router::pipe_data_producer_to_router()` now fails with `DataProducerClosed` if the DataProducer is closed while being piped.
+  - Fix: Add missing `set_max_outgoing_bitrate()` and `set_min_outgoing_bitrate()` to `PlainTransport` and `PipeTransport`.
+  - Fix: `Consumer::resume()` no longer calls `on_resume` handlers if the Producer is paused, so piping a Producer to another Router no longer resumes the pipe Producer while the original one is paused.
+  - Fix: `DataConsumer::resume()` no longer calls `on_resume` handlers if the DataProducer is paused, and `DataConsumer` pause and resume handlers no longer deadlock if they call `DataConsumer::paused()` or `DataConsumer::data_producer_paused()`.
+  - Fix: Dropping the last reference to a Consumer, DataConsumer or any other object inside a handler called from a worker notification (such as `on_producer_pause()`) no longer deadlocks.
+- Fix RTP stream score computation ([PR #2123](https://github.com/versatica/mediasoup/pull/2123)).
+
+### 0.36.0
+
+- `RetransmissionBuffer`: Keep RTP retransmission buffer items for at least 1 second and store them by value ([PR #2097](https://github.com/versatica/mediasoup/pull/2097)).
+- Update Rust toolchain from 1.94.1 to 1.100.1 and update deps ([PR #2098](https://github.com/versatica/mediasoup/pull/2098)).
+- Update Rust deps ([PR #2101](https://github.com/versatica/mediasoup/pull/2101)).
+
+### 0.35.0
+
+- `DtlsTransport`: Replace DTLS BIO debugging callback with proper `BIO_s_dgram_mem()` ([PR #2093](https://github.com/versatica/mediasoup/pull/2093)).
+- Worker: Fix VP8 and H264 temporal layer filtering, which cut frames in half on a layer change and let H264 enter a layer whose references were dropped ([PR #2095](https://github.com/versatica/mediasoup/pull/2095)).
+- BWE: Handle probation and RTX RTCP report blocks ([PR #2096](https://github.com/versatica/mediasoup/pull/2096)).
+
+### 0.34.0
+
 - Worker: Complete Dependency Descriptor implementation ([PR #2015](https://github.com/versatica/mediasoup/pull/2015)).
 - Worker: Don’t take a template dependency structure older than the one in use ([PR #2047](https://github.com/versatica/mediasoup/pull/2047)).
 - New RTCP stack ([task #2049](https://github.com/versatica/mediasoup/issues/2049)).
 - Worker: Rewrite the Dependency Descriptor frame numbers across stream switches ([PR #2048](https://github.com/versatica/mediasoup/pull/2048)).
-- Modernize C++ code ([PR #2060](https://github.com/versatica/mediasoup/pull/2060), [PR #2063](https://github.com/versatica/mediasoup/pull/2063), [PR #2064](https://github.com/versatica/mediasoup/pull/2064)):
-  - Use `unique_ptr` instead of holding raw pointers.
+- Modernize C++ code ([PR #2060](https://github.com/versatica/mediasoup/pull/2060), [PR #2063](https://github.com/versatica/mediasoup/pull/2063), [PR #2064](https://github.com/versatica/mediasoup/pull/2064), [PR #2078](https://github.com/versatica/mediasoup/pull/2078), [PR #2080](https://github.com/versatica/mediasoup/pull/2080), [PR #2082](https://github.com/versatica/mediasoup/pull/2082), [PR #2083](https://github.com/versatica/mediasoup/pull/2083), [PR #2084](https://github.com/versatica/mediasoup/pull/2084), [PR #2088](https://github.com/versatica/mediasoup/pull/2088)):
+- Use `unique_ptr` instead of holding raw pointers.
   - `WebRtcTransport` and `WebRtcServer`: Use `announcedAddress` (it was missing).
   - Fix crash in `Producer.cpp`: An RTP packet with SSRC 0 matched encodings without `ssrc` (0 means "no SSRC") and hit an `MS_ASSERT` in `CreateRtpStream()`.
   - Fix crash in `PlainTransport` with comedia and SRTP: An SCTP packet received before `connect()` set the tuple and the next sent RTP packet dereferenced a null SRTP send session.
@@ -38,11 +90,31 @@
   - SCTP: Fix "connecting" SCTP state being notified twice when the association is opened by mediasoup.
   - SCTP: Fix OUTGOING-SSN-RESET-REQUEST and INCOMING-SSN-RESET-REQUEST parameters with odd length being accepted.
   - SCTP: Performance: Run expensive internal consistency checks only in test builds, since they walk every outstanding chunk, stream and queued message on each send and SACK.
+  - Fix `Consumer`: When the first packet after a re-sync (transport reconnection or resume) was dropped by the codec, or by the old-packet filter in `SimulcastProducerStreamManager`, the RTP sequence number sync was lost, so the next forwarded packet produced a gap in the outgoing sequence numbers. Regression introduced in PR #1731.
+  - Fix `RateCalculator`: When the item holding the sample that starts the measured period expired before the period reached the window size, its count was subtracted again from a total that no longer included it, so the subtraction wrapped around and no rate was reported. Test included.
+  - Fix `Consumer`: Packets of a key frame buffered while waiting for its first packet were lost if their sequence numbers wrapped around after it. Test included.
+  - Fix `DtlsTransport`: Sending SCTP data reported success when `SSL_write()` failed.
+  - Fix `DtlsTransport` and `WebRtcTransport`: Handle a remote peer that breaks the DTLS session when the handshake completes:
+    - A fatal or malformed DTLS alert sent in the same datagram as the last handshake message crashed the worker (failed assertion) if SCTP was enabled.
+    - Without SCTP, the transport reported DTLS as connected on a session that had already failed.
+  - Fix `AudioLevelObserver`: The sum of audio levels overflowed with many packets per interval (e.g. 5 ms Opus), reporting wrong volumes, and the average was truncated instead of rounded.
+  - Fix `Producer`: No key frame was requested for a new RTP stream whose first packet was discarded, so a Consumer could stay without video until the sender sent a key frame on its own.
 - Worker: `SeqManager` fixes ([PR #2068](https://github.com/versatica/mediasoup/pull/2068)):
   - `maxForwarded` was not updated when the forwarded input was lower than a dropped one, so a later drop lower than it was accounted and the next outputs repeated or went back, credits to @mstyura.
   - `Sync()` did not reset `maxForwarded`, so a drop lower than the sync point was accounted (repeating an already emitted output) while an out of order drop above it was not (leaving an unnecessary gap).
 - Consumer: Drop RTP packet if `SeqManager.Input()` returns `false` ([PR #2068](https://github.com/versatica/mediasoup/pull/2068)).
 - BWE: Fix Transport-CC feedback reporting missing RTP packets twice ([PR #2073](https://github.com/versatica/mediasoup/pull/2073)).
+- Worker: Codec fixes ([PR #2062](https://github.com/versatica/mediasoup/pull/2062)).
+  - DD: Fix undefined behaviour on network input in the Dependency Descriptor.
+  - VP8, VP9: Fix 7 bits pictureIds being taken for 15 bits ones.
+  - AV1: Parse aggregation header to detect a keyframe.
+  - DD: Validate the template dependency structure limits.
+  - Codecs: FrameIdList, consider frameId wraps.
+  - RTP: Drop the packet if its payload cannot be shifted.
+- Update OpenSSL meson wrap to 3.5.9-2 ([PR #2077](https://github.com/versatica/mediasoup/pull/2077)).
+- Worker: Enable Dependency Descriptor for VP8 ([PR #2079](https://github.com/versatica/mediasoup/pull/2079)).
+- Worker: Enable simulcast for VP9 and AV1 ([PR #2081](https://github.com/versatica/mediasoup/pull/2081)).
+- Worker: Handle received RTCP BYE ([PR #2090](https://github.com/versatica/mediasoup/pull/2090)).
 
 ### 0.33.2
 
@@ -103,7 +175,7 @@
 - Worker: Compute bitrate over the active window in `RateCalculator` ([PR #1944](https://github.com/versatica/mediasoup/pull/1944)).
   - Make `RateCalculator::GetRate()` and `RtpDataCounter::GetBitrate()` return no value while there is nothing to measure.
   - Widen the lifetime packet and byte counters of RTP streams to `uint64_t`.
-- Rust: Fix `ScalabilityMode::ksvc()` returning `false` for `L2T1_KEY`.
+- Fix `ScalabilityMode::ksvc()` returning `false` for `L2T1_KEY`.
 - SCTP: Treat `max_retransmits: 0` and `max_packet_life_time: 0` as given in SCTP stream parameters ([PR #1956](https://github.com/versatica/mediasoup/pull/1956)).
 - Worker: Fix `RTP::Packet::RtxEncode()` writing 2 bytes beyond the end of the packet ([PR #1955](https://github.com/versatica/mediasoup/pull/1955)).
 - Worker: Fix RTT computed from RTCP reports when the compact NTP timestamp wraps around ([PR #1958](https://github.com/versatica/mediasoup/pull/1958)).

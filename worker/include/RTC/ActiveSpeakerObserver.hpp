@@ -3,9 +3,11 @@
 
 #include "common.hpp"
 #include "handles/TimerHandleInterface.hpp"
+#include "RTC/Producer.hpp"
+#include "RTC/RTP/Packet.hpp"
 #include "RTC/RtpObserver.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/activeSpeakerObserver.h>
+#include <FBS/RTC/ActiveSpeakerObserver.h>
 #include <ankerl/unordered_dense.h>
 #include <string>
 #include <vector>
@@ -22,7 +24,7 @@ namespace RTC
 	class ActiveSpeakerObserver : public RTC::RtpObserver, public TimerHandleInterface::Listener
 	{
 	private:
-		static constexpr uint8_t RelativeSpeachActivitiesLen{ 3 };
+		static constexpr uint8_t RelativeSpeechActivitiesLen{ 3 };
 
 	private:
 		class Speaker
@@ -89,7 +91,7 @@ namespace RTC
 		  SharedInterface* shared,
 		  const std::string& id,
 		  RTC::RtpObserver::Listener* listener,
-		  const FBS::ActiveSpeakerObserver::ActiveSpeakerObserverOptions* options);
+		  const FBS::RTC::ActiveSpeakerObserverOptions* options);
 
 		~ActiveSpeakerObserver() override;
 
@@ -104,27 +106,31 @@ namespace RTC
 
 		void ProducerResumed(RTC::Producer* producer) override;
 
-	private:
+	protected:
 		void Paused() override;
 
 		void Resumed() override;
 
+	private:
 		void Update();
 
 		bool CalculateActiveSpeaker();
 
 		void TimeoutIdleLevels(int64_t nowMs);
 
-		/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
-	protected:
+	public:
+		// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 		void OnTimer(TimerHandleInterface* timer) override;
 
 	private:
-		double relativeSpeachActivities[RelativeSpeachActivitiesLen]{};
+		double relativeSpeechActivities[ActiveSpeakerObserver::RelativeSpeechActivitiesLen]{};
 		std::string dominantId;
 		const std::unique_ptr<TimerHandleInterface> periodicTimer;
 		const int64_t intervalMs;
-		// Map of ProducerSpeakers indexed by Producer id.
+		/**
+		 * Map of ProducerSpeakers indexed by Producer id.
+		 */
 		ankerl::unordered_dense::map<std::string, std::unique_ptr<ProducerSpeaker>> mapProducerSpeakers;
 		int64_t lastLevelIdleAtMs{ 0 };
 	};

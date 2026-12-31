@@ -6,7 +6,7 @@
 #include "handles/TcpServerHandle.hpp"
 #include "RTC/PortManager.hpp"
 #include "RTC/TcpConnection.hpp"
-#include "RTC/Transport.hpp"
+#include "RTC/TransportTypes.hpp"
 #include <string>
 
 namespace RTC
@@ -32,7 +32,8 @@ namespace RTC
 		  std::string& ip,
 		  const std::string& announcedAddress,
 		  uint16_t port,
-		  const RTC::Transport::SocketFlags& flags);
+		  const RTC::TransportTypes::SocketFlags& flags,
+		  int64_t validationTimeoutMs);
 
 		TcpServer(
 		  Listener* listener,
@@ -42,7 +43,8 @@ namespace RTC
 		  const std::string& announcedAddress,
 		  uint16_t minPort,
 		  uint16_t maxPort,
-		  const RTC::Transport::SocketFlags& flags,
+		  const RTC::TransportTypes::SocketFlags& flags,
+		  int64_t validationTimeoutMs,
 		  RTC::PortManager::PortRangeKey& portRangeKey);
 
 		~TcpServer() override;
@@ -52,20 +54,25 @@ namespace RTC
 			return this->announcedAddress;
 		}
 
-		/* Pure virtual methods inherited from TcpServerHandle. */
 	public:
+		// Pure virtual methods inherited from TcpServerHandle.
+
 		void UserOnTcpConnectionAlloc() override;
 
 		void UserOnTcpConnectionClosed(TcpConnectionHandle* connection) override;
 
 	private:
-		// Passed by argument.
 		Listener* const listener;
 		RTC::TcpConnection::Listener* const connListener;
 		SharedInterface* const shared;
 		const std::string announcedAddress;
-		bool fixedPort{ false };
-		RTC::PortManager::PortRangeKey portRangeKey;
+		/**
+		 * Time given to each accepted connection to be validated before it is
+		 * closed. If 0, connections are never closed for not being validated.
+		 */
+		const int64_t validationTimeoutMs;
+		const bool fixedPort;
+		const RTC::PortManager::PortRangeKey portRangeKey;
 	};
 } // namespace RTC
 

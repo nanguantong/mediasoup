@@ -13,7 +13,7 @@ namespace mocks
 
 	class MockBackoffTimerHandle : public BackoffTimerHandleInterface
 	{
-		// Only MockShared class can invoke the constructor.
+		// Only `MockShared` class can invoke the constructor.
 		friend class mocks::MockShared;
 
 	private:
@@ -27,6 +27,12 @@ namespace mocks
 
 		MockBackoffTimerHandle(const MockBackoffTimerHandle&) = delete;
 
+		/**
+		 * NOTE: `onDelete` is never empty, since `MockShared` is the only one that
+		 * can construct the timer and always gives it one, so calling it never
+		 * throws `std::bad_function_call`.
+		 */
+		// NOLINTNEXTLINE(bugprone-exception-escape)
 		~MockBackoffTimerHandle() override
 		{
 			this->onDelete();
@@ -39,8 +45,9 @@ namespace mocks
 		{
 			this->running = true;
 
-			// NOTE: Reset the expiration count, just like the real BackoffTimerHandle
-			// does, so that the backoff starts over from the base timeout.
+			// NOTE: Reset the expiration count, just like the real
+			// `BackoffTimerHandle` does, so that the backoff starts over from the
+			// base timeout.
 			this->expirationCount = 0;
 			this->expiresAtMs     = this->getTimeMs() + ComputeNextTimeoutMs();
 		}
@@ -49,20 +56,12 @@ namespace mocks
 		{
 			this->running = false;
 
-			// NOTE: Reset the expiration count, just like the real BackoffTimerHandle
-			// does.
+			// NOTE: Reset the expiration count, just like the real
+			// `BackoffTimerHandle` does.
 			this->expirationCount = 0;
 			this->expiresAtMs     = std::numeric_limits<int64_t>::max();
 		}
 
-		/**
-		 * @remarks
-		 * - This method must be defined in the .cpp since it's called by the
-		 *   constructor. Otherwise clang-tidy complains:
-		 *   "warning: Call to virtual method 'BackoffTimerHandle::SetBaseTimeoutMs'
-		 *   during construction bypasses virtual dispatch
-		 *   [clang-analyzer-optin.cplusplus.VirtualCall]"
-		 */
 		void SetBaseTimeoutMs(int64_t baseTimeoutMs) override;
 
 		bool IsRunning() const override
@@ -85,8 +84,9 @@ namespace mocks
 			return this->expirationCount;
 		}
 
-		// Methods for testing.
 	public:
+		// Methods for testing.
+
 		int64_t GetExpiresAtMs() const
 		{
 			return this->expiresAtMs;
@@ -143,7 +143,6 @@ namespace mocks
 		void TriggerExpire();
 
 	private:
-		// Passed by argument.
 		BackoffTimerHandleInterface::Listener* const listener;
 		const std::string label;
 		int64_t baseTimeoutMs;
@@ -152,7 +151,6 @@ namespace mocks
 		const std::optional<size_t> maxRestarts;
 		const std::function<int64_t()> getTimeMs;
 		const std::function<void()> onDelete;
-		// Others.
 		bool running{ false };
 		size_t expirationCount{ 0 };
 		int64_t expiresAtMs{ std::numeric_limits<int64_t>::max() };

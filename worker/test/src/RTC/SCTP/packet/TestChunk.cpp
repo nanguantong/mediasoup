@@ -1,5 +1,6 @@
 #include "common.hpp"
 #include "MediaSoupErrors.hpp"
+#include "RTC/SCTP/packet/Chunk.hpp"
 #include "RTC/SCTP/packet/chunks/AbortAssociationChunk.hpp"
 #include "RTC/SCTP/packet/chunks/InitChunk.hpp"
 #include "RTC/SCTP/packet/errorCauses/OutOfResourceErrorCause.hpp"
@@ -19,18 +20,20 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(alignof(RTC::SCTP::Chunk::ChunkFlags) == 1);
 	}
 
-	SECTION("BuildParameterInPlace() and AddParameter() throw if the Chunk needs consolidation")
+	SECTION(
+	  "Chunk::BuildParameterInPlace() and Chunk::AddParameter() throw if the Chunk needs consolidation")
 	{
 		const std::unique_ptr<RTC::SCTP::InitChunk> chunk{ RTC::SCTP::InitChunk::Factory(
 			sctpCommon::FactoryBuffer, 1000) };
 
 		REQUIRE(chunk->NeedsConsolidation() == false);
 
-		const auto* parameter1 = chunk->BuildParameterInPlace<RTC::SCTP::ForwardTsnSupportedParameter>();
+		const auto* const parameter1 =
+		  chunk->BuildParameterInPlace<RTC::SCTP::ForwardTsnSupportedParameter>();
 
 		REQUIRE(chunk->NeedsConsolidation() == true);
 
-		// We didn't call parameter1->Consolidate() yet so this must throw.
+		// We didn't call `parameter1->Consolidate()` yet so this must throw.
 		REQUIRE_THROWS_AS(
 		  chunk->BuildParameterInPlace<RTC::SCTP::ZeroChecksumAcceptableParameter>(), MediaSoupError);
 
@@ -39,7 +42,7 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 			  sctpCommon::FactoryBuffer + 1000, sizeof(sctpCommon::FactoryBuffer) - 1000)
 		};
 
-		// We didn't call parameter1->Consolidate() yet so this must throw.
+		// We didn't call `parameter1->Consolidate()` yet so this must throw.
 		REQUIRE_THROWS_AS(chunk->AddParameter(parameter2.get()), MediaSoupError);
 
 		parameter1->Consolidate();
@@ -47,7 +50,7 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->NeedsConsolidation() == false);
 
 		// This shouldn't throw now.
-		const auto* parameter3 =
+		const auto* const parameter3 =
 		  chunk->BuildParameterInPlace<RTC::SCTP::ZeroChecksumAcceptableParameter>();
 
 		REQUIRE(chunk->NeedsConsolidation() == true);
@@ -67,7 +70,8 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->NeedsConsolidation() == false);
 	}
 
-	SECTION("BuildErrorCauseInPlace() and AddErrorCause() throw if the Chunk needs consolidation")
+	SECTION(
+	  "Chunk::BuildErrorCauseInPlace() and Chunk::AddErrorCause() throw if the Chunk needs consolidation")
 	{
 		const std::unique_ptr<RTC::SCTP::AbortAssociationChunk> chunk{
 			RTC::SCTP::AbortAssociationChunk::Factory(sctpCommon::FactoryBuffer, 1000)
@@ -75,11 +79,12 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 
 		REQUIRE(chunk->NeedsConsolidation() == false);
 
-		const auto* errorCause1 = chunk->BuildErrorCauseInPlace<RTC::SCTP::OutOfResourceErrorCause>();
+		const auto* const errorCause1 =
+		  chunk->BuildErrorCauseInPlace<RTC::SCTP::OutOfResourceErrorCause>();
 
 		REQUIRE(chunk->NeedsConsolidation() == true);
 
-		// We didn't call errorCause1->Consolidate() yet so this must throw.
+		// We didn't call `errorCause1->Consolidate()` yet so this must throw.
 		REQUIRE_THROWS_AS(
 		  chunk->BuildErrorCauseInPlace<RTC::SCTP::ProtocolViolationErrorCause>(), MediaSoupError);
 
@@ -88,7 +93,7 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 			  sctpCommon::FactoryBuffer + 1000, sizeof(sctpCommon::FactoryBuffer) - 1000)
 		};
 
-		// We didn't call errorCause1->Consolidate() yet so this must throw.
+		// We didn't call `errorCause1->Consolidate()` yet so this must throw.
 		REQUIRE_THROWS_AS(chunk->AddErrorCause(errorCause2.get()), MediaSoupError);
 
 		errorCause1->Consolidate();
@@ -96,7 +101,8 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->NeedsConsolidation() == false);
 
 		// This shouldn't throw now.
-		const auto* errorCause3 = chunk->BuildErrorCauseInPlace<RTC::SCTP::ProtocolViolationErrorCause>();
+		const auto* const errorCause3 =
+		  chunk->BuildErrorCauseInPlace<RTC::SCTP::ProtocolViolationErrorCause>();
 
 		REQUIRE(chunk->NeedsConsolidation() == true);
 
@@ -115,14 +121,14 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->NeedsConsolidation() == false);
 	}
 
-	SECTION("Discard() removes the parameter being built in place")
+	SECTION("Parameter::Discard() removes the parameter being built in place")
 	{
 		const std::unique_ptr<RTC::SCTP::InitChunk> chunk{ RTC::SCTP::InitChunk::Factory(
 			sctpCommon::FactoryBuffer, 1000) };
 
 		REQUIRE(chunk->GetLength() == 20);
 
-		const auto* parameter1 =
+		const auto* const parameter1 =
 		  chunk->BuildParameterInPlace<RTC::SCTP::ZeroChecksumAcceptableParameter>();
 
 		// The Chunk length doesn't include the parameter being built in place.
@@ -137,7 +143,8 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->GetParametersCount() == 0);
 
 		// Another parameter is built in the same place.
-		const auto* parameter2 = chunk->BuildParameterInPlace<RTC::SCTP::ForwardTsnSupportedParameter>();
+		const auto* const parameter2 =
+		  chunk->BuildParameterInPlace<RTC::SCTP::ForwardTsnSupportedParameter>();
 
 		REQUIRE(parameter2->GetBuffer() == chunk->GetBuffer() + 20);
 
@@ -147,12 +154,12 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->GetParametersCount() == 1);
 		REQUIRE(chunk->GetParameterAt(0) == parameter2);
 
-		// Consolidate() or Discard() can only be called once.
+		// `Consolidate()` or `Discard()` can only be called once.
 		REQUIRE_THROWS_AS(parameter2->Consolidate(), MediaSoupError);
 		REQUIRE_THROWS_AS(parameter2->Discard(), MediaSoupError);
 	}
 
-	SECTION("Discard() removes the error cause being built in place")
+	SECTION("ErrorCause::Discard() removes the error cause being built in place")
 	{
 		const std::unique_ptr<RTC::SCTP::AbortAssociationChunk> chunk{
 			RTC::SCTP::AbortAssociationChunk::Factory(sctpCommon::FactoryBuffer, 1000)
@@ -160,7 +167,8 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 
 		REQUIRE(chunk->GetLength() == 4);
 
-		const auto* errorCause1 = chunk->BuildErrorCauseInPlace<RTC::SCTP::OutOfResourceErrorCause>();
+		const auto* const errorCause1 =
+		  chunk->BuildErrorCauseInPlace<RTC::SCTP::OutOfResourceErrorCause>();
 
 		// The Chunk length doesn't include the error cause being built in place.
 		REQUIRE(chunk->GetLength() == 4);
@@ -174,7 +182,8 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->GetErrorCausesCount() == 0);
 
 		// Another error cause is built in the same place.
-		const auto* errorCause2 = chunk->BuildErrorCauseInPlace<RTC::SCTP::ProtocolViolationErrorCause>();
+		const auto* const errorCause2 =
+		  chunk->BuildErrorCauseInPlace<RTC::SCTP::ProtocolViolationErrorCause>();
 
 		REQUIRE(errorCause2->GetBuffer() == chunk->GetBuffer() + 4);
 
@@ -184,7 +193,7 @@ SCENARIO("SCTP Chunk", "[serializable][sctp][chunk]")
 		REQUIRE(chunk->GetErrorCausesCount() == 1);
 		REQUIRE(chunk->GetErrorCauseAt(0) == errorCause2);
 
-		// Consolidate() or Discard() can only be called once.
+		// `Consolidate()` or `Discard()` can only be called once.
 		REQUIRE_THROWS_AS(errorCause2->Consolidate(), MediaSoupError);
 		REQUIRE_THROWS_AS(errorCause2->Discard(), MediaSoupError);
 	}

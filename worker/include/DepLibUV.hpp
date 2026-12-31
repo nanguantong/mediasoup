@@ -2,6 +2,7 @@
 #define MS_DEP_LIBUV_HPP
 
 #include "common.hpp"
+#include "Utils.hpp"
 #include <uv.h>
 
 class DepLibUV
@@ -37,6 +38,18 @@ public:
 	}
 
 	/**
+	 * Current time since the Unix epoch (ms).
+	 *
+	 * @remarks
+	 * - It is the monotonic clock plus the offset taken in `ClassInit()`, so it never
+	 *   steps when the system clock is adjusted.
+	 */
+	static int64_t GetTimeEpochMs()
+	{
+		return Utils::Time::TimeUsToMs(DepLibUV::GetTimeUs() + DepLibUV::unixOffsetUs);
+	}
+
+	/**
 	 * Loop time of the event loop (ms).
 	 *
 	 * @remarks
@@ -54,7 +67,7 @@ public:
 	 * Offset between our own monotonic clock and the NTP epoch (us).
 	 *
 	 * @remarks
-	 * - It is taken just once, in ClassInit(), so that the NTP timestamps we generate
+	 * - It is taken just once, in `ClassInit()`, so that the NTP timestamps we generate
 	 *   never step when the system clock is adjusted. They just drift away from the real
 	 *   wall clock as much as our monotonic clock does.
 	 */
@@ -65,8 +78,15 @@ public:
 
 private:
 	static thread_local std::unique_ptr<uv_loop_t> loop;
-	// Distance from our own monotonic clock to the NTP epoch (us), taken at
-	// ClassInit().
+	/**
+	 * Distance from our own monotonic clock to the Unix epoch (us), taken at
+	 * `ClassInit()`.
+	 */
+	static thread_local int64_t unixOffsetUs;
+	/**
+	 * Distance from our own monotonic clock to the NTP epoch (us), taken at
+	 * `ClassInit()`.
+	 */
 	static thread_local int64_t ntpOffsetUs;
 };
 

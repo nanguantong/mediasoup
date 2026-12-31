@@ -1,9 +1,8 @@
 #include "common.hpp"
 #include "RTC/BWE/TransportWideCcFeedbackGenerator.hpp"
 #include "RTC/RTCP/packet/TransportWideCcPacket.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "test/include/RTC/RTP/rtpCommon.hpp"
 #include "mocks/include/MockShared.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -13,6 +12,15 @@
 
 SCENARIO("BWE TransportWideCcFeedbackGenerator", "[bwe][transportwideccfeedbackgenerator]")
 {
+	constexpr uint32_t Ssrc{ 1111 };
+	constexpr uint8_t TransportWideCc01Id{ 5 };
+	// Instant the scenarios below start at, which is irrelevant other than for
+	// being far from zero.
+	constexpr int64_t BaseTimeUs{ 1000 * 1000 };
+	// Size used by the scenarios that don't care about it.
+	constexpr size_t DefaultPayloadSize{ 1000 };
+	constexpr std::string_view TimerLabel{ "transport-wide-cc-feedback-generator-send" };
+
 	struct TestInput
 	{
 		const uint16_t wideSeqNumber;
@@ -66,15 +74,6 @@ SCENARIO("BWE TransportWideCcFeedbackGenerator", "[bwe][transportwideccfeedbackg
 		std::vector<std::vector<TestPacketStatus>> feedbacks;
 	};
 
-	constexpr uint32_t Ssrc{ 1111 };
-	constexpr uint8_t TransportWideCc01Id{ 5 };
-	// Instant the scenarios below start at, which is irrelevant other than for
-	// being far from zero.
-	constexpr int64_t BaseTimeUs{ 1000 * 1000 };
-	// Size used by the scenarios that don't care about it.
-	constexpr size_t DefaultPayloadSize{ 1000 };
-	constexpr std::string_view TimerLabel{ "transport-wide-cc-feedback-generator-send" };
-
 	int64_t nowUs{ BaseTimeUs };
 
 	mocks::MockShared shared(
@@ -99,14 +98,14 @@ SCENARIO("BWE TransportWideCcFeedbackGenerator", "[bwe][transportwideccfeedbackg
 		packet->SetSsrc(Ssrc);
 
 		const std::vector<RTC::RTP::Packet::Extension> extensions{
-			{ RTC::RtpHeaderExtensionUri::Type::TRANSPORT_WIDE_CC_01,
+			{ RTC::RTP::Types::RtpHeaderExtensionUriType::TRANSPORT_WIDE_CC_01,
 			 TransportWideCc01Id, /*len*/ 2,
 			 rtpCommon::DataBuffer }
 		};
 
 		REQUIRE(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::OneByte, extensions) == true);
 
-		RTC::RTP::ExtensionMapping extensionMapping;
+		RTC::RTP::Types::ExtensionMapping extensionMapping;
 
 		extensionMapping.transportWideCc01 = TransportWideCc01Id;
 
@@ -171,13 +170,13 @@ SCENARIO("BWE TransportWideCcFeedbackGenerator", "[bwe][transportwideccfeedbackg
 	                        const std::vector<TestInput>& inputs,
 	                        const TestResults& expectedResults) -> void
 	{
+		constexpr int64_t FeedbackSendIntervalUs{ 100 * 1000 };
+
 		TestTransportWideCcFeedbackGeneratorListener listener;
 		RTC::BWE::TransportWideCcFeedbackGenerator transportWideCcFeedbackGenerator(
 		  std::addressof(listener),
 		  std::addressof(shared),
 		  RTC::BWE::TransportWideCcFeedbackGenerator::TransportWideCcFeedbackGeneratorOptions{});
-
-		constexpr int64_t FeedbackSendIntervalUs{ 100 * 1000 };
 
 		int64_t startTsUs = inputs.at(0).arrivalTimeUs;
 

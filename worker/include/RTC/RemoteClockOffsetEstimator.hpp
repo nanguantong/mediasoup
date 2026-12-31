@@ -64,8 +64,10 @@ namespace RTC
 
 		/**
 		 * Translate a time expressed in the remote sender's wall clock into our own
-		 * monotonic clock. Returns no value if there is no offset yet or if the given
-		 * time does not map into our clock.
+		 * monotonic clock.
+		 *
+		 * @returns No value if there is no offset yet or if the given time does not
+		 *   map into our clock.
 		 */
 		std::optional<int64_t> RemoteUsToLocalUs(int64_t remoteUs) const;
 
@@ -75,12 +77,18 @@ namespace RTC
 		void UpdateOffsetUs();
 
 	private:
-		// Most recent samples, oldest first.
+		/**
+		 * Most recent samples, oldest first.
+		 */
 		std::vector<int64_t> samples;
-		// Arrival time of the last accepted Sender Report, so that all the Sender
-		// Reports of a same compound packet produce a single sample.
+		/**
+		 * Arrival time of the last accepted Sender Report, so that all the Sender
+		 * Reports of a same compound packet produce a single sample.
+		 */
 		int64_t lastLocalArrivalAtUs{ 0 };
-		// Median of the samples in the window.
+		/**
+		 * Median of the samples in the window.
+		 */
 		std::optional<int64_t> offsetUs;
 	};
 } // namespace RTC

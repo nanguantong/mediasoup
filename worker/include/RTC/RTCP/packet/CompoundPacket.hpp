@@ -60,7 +60,7 @@ namespace RTC
 
 			bool HasPackets() const
 			{
-				return this->packets.size() > 0;
+				return !this->packets.empty();
 			}
 
 			size_t GetPacketsCount() const
@@ -85,6 +85,7 @@ namespace RTC
 					return nullptr;
 				}
 
+				// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 				return this->packets[idx];
 			}
 
@@ -118,6 +119,8 @@ namespace RTC
 			 *   being built in place within it).
 			 * - MediaSoupTypeError - If there is no space in the buffer for given
 			 *   packet.
+			 * - MediaSoupTypeError - If the buffer of given packet shares memory
+			 *   with the position where it would be cloned.
 			 */
 			void AddPacket(const Packet* packet);
 
@@ -183,7 +186,9 @@ namespace RTC
 			virtual void HandleInPlacePacket(Packet* packet) final;
 
 		private:
-			// Packets.
+			/**
+			 * Packets.
+			 */
 			std::vector<Packet*> packets;
 		};
 	} // namespace RTCP

@@ -2,6 +2,7 @@
 // #define MS_LOG_DEV_LEVEL 3
 
 #include "RTC/Producer.hpp"
+#include "FbsConversions.hpp"
 #include "Logger.hpp"
 #include "MediaSoupErrors.hpp"
 #include "RTC/Consts.hpp"
@@ -11,42 +12,52 @@
 #ifdef MS_RTC_LOGGER_RTP
 #include "RTC/RtcLogger/RtpPacket.hpp"
 #endif
+#include <FBS/RTC/ProducerTypes.h>
+#include <flatbuffers/flatbuffers.h>
 #include <cstring> // std::memcpy(), std::memset()
 
 namespace RTC
 {
-	/* Static */
+	/* Static. */
 
 	static constexpr size_t ProducerSendBufferSize{ 65536 };
-	static thread_local uint8_t ProducerSendBuffer[ProducerSendBufferSize];
 	static constexpr int64_t SendNackDelayMs{ 10 };
+	static thread_local uint8_t ProducerSendBuffer[ProducerSendBufferSize];
+	static thread_local uint8_t RtpExtensionsBuffer[4096];
+	static thread_local std::vector<RTC::RTP::Packet::Extension> RtpExtensions;
 
 	/* Instance methods. */
 
 	Producer::Producer(
 	  SharedInterface* shared,
 	  const std::string& id,
+	  const std::string& transportStatsId,
 	  RTC::Producer::Listener* listener,
 	  uint32_t rtcpSsrc,
-	  const FBS::Transport::ProduceRequest* data)
+	  const FBS::RTC::TransportProduceRequest* data)
 	  : id(id),
+	    transportStatsId(transportStatsId),
 	    shared(shared),
 	    listener(listener),
 	    rtcpSsrc(rtcpSsrc),
 	    keyFrameRequestManager(
-	      RTC::Media::Kind(data->kind()) == RTC::Media::Kind::VIDEO
+	      // This may throw.
+	      FbsConversions::MediaKindFromFbs(data->kind()) == RTC::RTP::Types::MediaKind::VIDEO
 	        ? std::make_unique<RTC::KeyFrameRequestManager>(this, shared, data->keyFrameRequestDelay())
 					: nullptr),
-	    kind(RTC::Media::Kind(data->kind())),
+	    kind(FbsConversions::MediaKindFromFbs(data->kind())),
 	    // This may throw.
 	    rtpParameters(data->rtpParameters()),
 	    paused(data->paused()),
-	    enableMediasoupPacketIdHeaderExtension(data->enableMediasoupPacketIdHeaderExtension())
+	    enableMediasoupPacketIdHeaderExtension(data->enableMediasoupPacketIdHeaderExtension()),
+	    maxRtcpIntervalMs(
+	      this->kind == RTC::RTP::Types::MediaKind::AUDIO ? RTC::Consts::MaxAudioRtcpIntervalMs
+				                                                : RTC::Consts::MaxVideoRtcpIntervalMs)
 	{
 		MS_TRACE();
 
 		// Evaluate type.
-		const auto type = RTC::RtpParameters::GetType(this->rtpParameters);
+		const auto type = this->rtpParameters.GetType();
 
 		if (!type.has_value())
 		{
@@ -55,21 +66,24 @@ namespace RTC
 
 		this->type = type.value();
 
-		// Reserve a slot in rtpStreamByEncodingIdx and rtpStreamsScores vectors
+		// Reserve a slot in `rtpStreamByEncodingIdx` and `rtpStreamScores` vectors
 		// for each RTP stream.
 		this->rtpStreamByEncodingIdx.resize(this->rtpParameters.encodings.size(), nullptr);
 		this->rtpStreamScores.resize(this->rtpParameters.encodings.size(), 0);
 
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		const auto& encoding   = this->rtpParameters.encodings[0];
-		const auto* mediaCodec = this->rtpParameters.GetCodecForEncoding(encoding);
+		const auto& mediaCodec = this->rtpParameters.GetCodecForEncoding(encoding);
 
-		if (!RTC::RTP::Codecs::Tools::IsValidTypeForCodec(this->type, mediaCodec->mimeType))
+		if (!RTC::RTP::Codecs::Tools::IsValidTypeForCodec(this->type, mediaCodec.mimeType))
 		{
+			const auto typeStringView = RTC::RTP::Types::RtpParametersTypeToString(this->type);
+
 			MS_THROW_TYPE_ERROR(
-			  "%s codec not supported for %s",
-			  mediaCodec->mimeType.ToString().c_str(),
-			  RTC::RtpParameters::GetTypeString(this->type).c_str());
+			  "%s codec not supported for %.*s",
+			  mediaCodec.mimeType.ToString().c_str(),
+			  static_cast<int>(typeStringView.size()),
+			  typeStringView.data());
 		}
 
 		for (const auto& codec : *data->rtpMapping()->codecs())
@@ -77,7 +91,7 @@ namespace RTC
 			this->rtpMapping.codecs[codec->payloadType()] = codec->mappedPayloadType();
 		}
 
-		const auto* encodings = data->rtpMapping()->encodings();
+		const auto* const encodings = data->rtpMapping()->encodings();
 
 		this->rtpMapping.encodings.reserve(encodings->size());
 
@@ -89,29 +103,29 @@ namespace RTC
 
 			encodingMapping.ssrc = encoding->ssrc();
 
-			// rid is optional.
+			// `rid` is optional.
 			const bool hasRid =
-			  flatbuffers::IsFieldPresent(encoding, FBS::RtpParameters::EncodingMapping::VT_RID);
+			  flatbuffers::IsFieldPresent(encoding, FBS::RTC::ProducerRtpEncodingMapping::VT_RID);
 
 			if (hasRid)
 			{
 				encodingMapping.rid = encoding->rid()->str();
 			}
 
-			// However ssrc or rid must be present (if more than 1 encoding).
+			// However `ssrc` or `rid` must be present (if more than 1 encoding).
 			if (encodings->size() > 1 && !encoding->ssrc().has_value() && !hasRid)
 			{
 				MS_THROW_TYPE_ERROR("wrong entry in rtpMapping.encodings (missing ssrc or rid)");
 			}
 
-			// If there is no mid and a single encoding, ssrc or rid must be present.
+			// If there is no `mid` and a single encoding, `ssrc` or `rid` must be present.
 			if (this->rtpParameters.mid.empty() && encodings->size() == 1 && !encoding->ssrc().has_value() && !hasRid)
 			{
 				MS_THROW_TYPE_ERROR(
 				  "wrong entry in rtpMapping.encodings (missing ssrc or rid, or rtpParameters.mid)");
 			}
 
-			// mappedSsrc is mandatory.
+			// `mappedSsrc` is mandatory.
 			if (!encoding->mappedSsrc())
 			{
 				MS_THROW_TYPE_ERROR("wrong entry in rtpMapping.encodings (missing mappedSsrc)");
@@ -136,70 +150,66 @@ namespace RTC
 				MS_THROW_TYPE_ERROR("RTP extension id cannot be 0");
 			}
 
-			if (this->rtpExtensionMapping.mid == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::MID)
+			if (this->rtpExtensionMapping.mid == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::MID)
 			{
 				this->rtpExtensionMapping.mid = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.rid == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::RTP_STREAM_ID)
+			if (this->rtpExtensionMapping.rid == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::RTP_STREAM_ID)
 			{
 				this->rtpExtensionMapping.rid = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.rrid == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::REPAIRED_RTP_STREAM_ID)
+			if (this->rtpExtensionMapping.rrid == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::REPAIRED_RTP_STREAM_ID)
 			{
 				this->rtpExtensionMapping.rrid = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.absSendTime == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::ABS_SEND_TIME)
+			if (this->rtpExtensionMapping.absSendTime == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_SEND_TIME)
 			{
 				this->rtpExtensionMapping.absSendTime = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.transportWideCc01 == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::TRANSPORT_WIDE_CC_01)
+			if (
+			  this->rtpExtensionMapping.transportWideCc01 == 0 &&
+			  exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::TRANSPORT_WIDE_CC_01)
 			{
 				this->rtpExtensionMapping.transportWideCc01 = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.ssrcAudioLevel == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::SSRC_AUDIO_LEVEL)
+			if (this->rtpExtensionMapping.ssrcAudioLevel == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::SSRC_AUDIO_LEVEL)
 			{
 				this->rtpExtensionMapping.ssrcAudioLevel = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.dependencyDescriptor == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR)
+			if (
+			  this->rtpExtensionMapping.dependencyDescriptor == 0 &&
+			  exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR)
 			{
 				this->rtpExtensionMapping.dependencyDescriptor = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.videoOrientation == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::VIDEO_ORIENTATION)
+			if (this->rtpExtensionMapping.videoOrientation == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::VIDEO_ORIENTATION)
 			{
 				this->rtpExtensionMapping.videoOrientation = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.absCaptureTime == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::ABS_CAPTURE_TIME)
+			if (this->rtpExtensionMapping.absCaptureTime == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_CAPTURE_TIME)
 			{
 				this->rtpExtensionMapping.absCaptureTime = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.playoutDelay == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::PLAYOUT_DELAY)
+			if (this->rtpExtensionMapping.playoutDelay == 0 && exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::PLAYOUT_DELAY)
 			{
 				this->rtpExtensionMapping.playoutDelay = exten.id;
 			}
 
-			if (this->rtpExtensionMapping.mediasoupPacketId == 0 && exten.type == RTC::RtpHeaderExtensionUri::Type::MEDIASOUP_PACKET_ID)
+			if (
+			  this->rtpExtensionMapping.mediasoupPacketId == 0 &&
+			  exten.type == RTC::RTP::Types::RtpHeaderExtensionUriType::MEDIASOUP_PACKET_ID)
 			{
 				this->rtpExtensionMapping.mediasoupPacketId = exten.id;
 			}
-		}
-
-		// Set the RTCP report generation interval.
-		if (this->kind == RTC::Media::Kind::AUDIO)
-		{
-			this->maxRtcpIntervalMs = RTC::Consts::MaxAudioRtcpIntervalMs;
-		}
-		else
-		{
-			this->maxRtcpIntervalMs = RTC::Consts::MaxVideoRtcpIntervalMs;
 		}
 
 		// NOTE: This may throw.
@@ -216,7 +226,7 @@ namespace RTC
 		this->shared->GetChannelMessageRegistrator()->UnregisterHandler(this->id);
 	}
 
-	flatbuffers::Offset<FBS::Producer::DumpResponse> Producer::FillBuffer(
+	flatbuffers::Offset<FBS::RTC::ProducerDump> Producer::FillBuffer(
 	  flatbuffers::FlatBufferBuilder& builder) const
 	{
 		MS_TRACE();
@@ -225,26 +235,23 @@ namespace RTC
 		const auto rtpParameters = this->rtpParameters.FillBuffer(builder);
 
 		// Add rtpMapping.codecs.
-		std::vector<flatbuffers::Offset<FBS::RtpParameters::CodecMapping>> codecs;
+		std::vector<flatbuffers::Offset<FBS::RTC::ProducerRtpCodecMapping>> codecs;
 
-		for (const auto& kv : this->rtpMapping.codecs)
+		for (const auto& [payloadType, mappedPayloadType] : this->rtpMapping.codecs)
 		{
-			const auto payloadType       = kv.first;
-			const auto mappedPayloadType = kv.second;
-
 			codecs.emplace_back(
-			  FBS::RtpParameters::CreateCodecMapping(builder, payloadType, mappedPayloadType));
+			  FBS::RTC::CreateProducerRtpCodecMapping(builder, payloadType, mappedPayloadType));
 		}
 
 		// Add rtpMapping.encodings.
-		std::vector<flatbuffers::Offset<FBS::RtpParameters::EncodingMapping>> encodings;
+		std::vector<flatbuffers::Offset<FBS::RTC::ProducerRtpEncodingMapping>> encodings;
 
 		encodings.reserve(this->rtpMapping.encodings.size());
 
 		for (const auto& encodingMapping : this->rtpMapping.encodings)
 		{
 			encodings.emplace_back(
-			  FBS::RtpParameters::CreateEncodingMappingDirect(
+			  FBS::RTC::CreateProducerRtpEncodingMappingDirect(
 			    builder,
 			    encodingMapping.rid.empty() ? nullptr : encodingMapping.rid.c_str(),
 			    encodingMapping.ssrc,
@@ -252,11 +259,11 @@ namespace RTC
 		}
 
 		// Build rtpMapping.
-		const auto rtpMapping = FBS::RtpParameters::CreateRtpMappingDirect(
+		const auto rtpMapping = FBS::RTC::CreateProducerRtpMappingDirect(
 		  builder, std::addressof(codecs), std::addressof(encodings));
 
 		// Add rtpStreams.
-		std::vector<flatbuffers::Offset<FBS::RtpStream::Dump>> rtpStreams;
+		std::vector<flatbuffers::Offset<FBS::RTC::RTP::RtpStreamDump>> rtpStreams;
 
 		for (const auto* rtpStream : this->rtpStreamByEncodingIdx)
 		{
@@ -269,39 +276,13 @@ namespace RTC
 		}
 
 		// Add traceEventTypes.
-		std::vector<FBS::Producer::TraceEventType> traceEventTypes;
+		const auto traceEventTypes = FbsConversions::ProducerTraceEventTypesToFbs(this->traceEventTypes);
 
-		if (this->traceEventTypes.rtp)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::RTP);
-		}
-		if (this->traceEventTypes.keyframe)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::KEYFRAME);
-		}
-		if (this->traceEventTypes.nack)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::NACK);
-		}
-		if (this->traceEventTypes.pli)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::PLI);
-		}
-		if (this->traceEventTypes.fir)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::FIR);
-		}
-		if (this->traceEventTypes.sr)
-		{
-			traceEventTypes.emplace_back(FBS::Producer::TraceEventType::SR);
-		}
-
-		return FBS::Producer::CreateDumpResponseDirect(
+		return FBS::RTC::CreateProducerDumpDirect(
 		  builder,
 		  this->id.c_str(),
-		  this->kind == RTC::Media::Kind::AUDIO ? FBS::RtpParameters::MediaKind::AUDIO
-			                                      : FBS::RtpParameters::MediaKind::VIDEO,
-		  RTC::RtpParameters::TypeToFbs(this->type),
+		  FbsConversions::MediaKindToFbs(this->kind),
+		  FbsConversions::RtpParametersTypeToFbs(this->type),
 		  rtpParameters,
 		  rtpMapping,
 		  std::addressof(rtpStreams),
@@ -309,24 +290,57 @@ namespace RTC
 		  this->paused);
 	}
 
-	flatbuffers::Offset<FBS::Producer::GetStatsResponse> Producer::FillBufferStats(
-	  flatbuffers::FlatBufferBuilder& builder)
+	void Producer::FillBufferStats(
+	  flatbuffers::FlatBufferBuilder& builder, RTC::StatsCollector& statsCollector) const
 	{
 		MS_TRACE();
 
-		std::vector<flatbuffers::Offset<FBS::RtpStream::Stats>> rtpStreams;
+		const int64_t nowMs = this->shared->GetTimeEpochMs();
 
-		for (auto* const rtpStream : this->rtpStreamByEncodingIdx)
+		// Payload type and id of the codec stats object of the codecs already added.
+		std::vector<std::pair<uint8_t, std::string>> codecStatsIds;
+
+		for (size_t i{ 0 }; i < this->rtpParameters.encodings.size(); ++i)
 		{
+			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+			auto* const rtpStream = this->rtpStreamByEncodingIdx[i];
+
 			if (!rtpStream)
 			{
 				continue;
 			}
 
-			rtpStreams.emplace_back(rtpStream->FillBufferStats(builder));
-		}
+			const auto& codec =
+			  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+			  this->rtpParameters.GetCodecForEncoding(this->rtpParameters.encodings[i]);
+			const auto it = std::ranges::find_if(
+			  codecStatsIds,
+			  [&codec](const std::pair<uint8_t, std::string>& entry) -> bool
+			  {
+				  const auto& [payloadType, statsId] = entry;
 
-		return FBS::Producer::CreateGetStatsResponseDirect(builder, std::addressof(rtpStreams));
+				  return payloadType == codec.payloadType;
+			  });
+
+			std::string codecStatsId;
+
+			if (it != codecStatsIds.end())
+			{
+				const auto& [payloadType, statsId] = *it;
+
+				codecStatsId = statsId;
+			}
+			else
+			{
+				codecStatsId =
+				  codec.FillBufferStats(builder, statsCollector, nowMs, this->transportStatsId, this->id);
+
+				codecStatsIds.emplace_back(codec.payloadType, codecStatsId);
+			}
+
+			rtpStream->FillBufferStats(
+			  builder, statsCollector, nowMs, this->transportStatsId, codecStatsId, this->rtpParameters.mid);
+		}
 	}
 
 	void Producer::HandleRequest(Channel::ChannelRequest* request)
@@ -335,25 +349,29 @@ namespace RTC
 
 		switch (request->method)
 		{
-			case Channel::ChannelRequest::Method::PRODUCER_DUMP:
+			case Channel::ChannelRequest::Method::ProducerDump:
 			{
 				const auto dumpOffset = FillBuffer(request->GetBufferBuilder());
 
-				request->Accept(FBS::Response::Body::Producer_DumpResponse, dumpOffset);
+				request->Accept(dumpOffset);
 
 				break;
 			}
 
-			case Channel::ChannelRequest::Method::PRODUCER_GET_STATS:
+			case Channel::ChannelRequest::Method::ProducerGetStats:
 			{
-				const auto responseOffset = FillBufferStats(request->GetBufferBuilder());
+				RTC::StatsCollector statsCollector;
 
-				request->Accept(FBS::Response::Body::Producer_GetStatsResponse, responseOffset);
+				FillBufferStats(request->GetBufferBuilder(), statsCollector);
+
+				const auto responseOffset = statsCollector.Finish(request->GetBufferBuilder());
+
+				request->Accept(responseOffset);
 
 				break;
 			}
 
-			case Channel::ChannelRequest::Method::PRODUCER_PAUSE:
+			case Channel::ChannelRequest::Method::ProducerPause:
 			{
 				if (this->paused)
 				{
@@ -363,10 +381,8 @@ namespace RTC
 				}
 
 				// Pause all streams.
-				for (const auto& kv : this->mapSsrcRtpStream)
+				for (const auto& [ssrc, rtpStream] : this->mapSsrcRtpStream)
 				{
-					auto* const rtpStream = kv.second.get();
-
 					rtpStream->Pause();
 				}
 
@@ -381,7 +397,7 @@ namespace RTC
 				break;
 			}
 
-			case Channel::ChannelRequest::Method::PRODUCER_RESUME:
+			case Channel::ChannelRequest::Method::ProducerResume:
 			{
 				if (!this->paused)
 				{
@@ -391,10 +407,8 @@ namespace RTC
 				}
 
 				// Resume all streams.
-				for (const auto& kv : this->mapSsrcRtpStream)
+				for (const auto& [ssrc, rtpStream] : this->mapSsrcRtpStream)
 				{
-					auto* const rtpStream = kv.second.get();
-
 					rtpStream->Resume();
 				}
 
@@ -409,10 +423,8 @@ namespace RTC
 					MS_DEBUG_2TAGS(rtcp, rtx, "requesting forced key frame(s) after resumed");
 
 					// Request a key frame for all streams.
-					for (const auto& kv : this->mapSsrcRtpStream)
+					for (const auto& [ssrc, rtpStream] : this->mapSsrcRtpStream)
 					{
-						const auto ssrc = kv.first;
-
 						this->keyFrameRequestManager->ForceKeyFrameNeeded(ssrc);
 					}
 				}
@@ -422,57 +434,12 @@ namespace RTC
 				break;
 			}
 
-			case Channel::ChannelRequest::Method::PRODUCER_ENABLE_TRACE_EVENT:
+			case Channel::ChannelRequest::Method::ProducerEnableTraceEvent:
 			{
-				const auto* body = request->data->body_as<FBS::Producer::EnableTraceEventRequest>();
+				const auto* const body = request->data->body_as<FBS::RTC::ProducerEnableTraceEventRequest>();
 
-				// Reset traceEventTypes.
-				TraceEventTypes newTraceEventTypes;
-
-				for (const auto& type : *body->events())
-				{
-					switch (type)
-					{
-						case FBS::Producer::TraceEventType::KEYFRAME:
-						{
-							newTraceEventTypes.keyframe = true;
-
-							break;
-						}
-						case FBS::Producer::TraceEventType::FIR:
-						{
-							newTraceEventTypes.fir = true;
-
-							break;
-						}
-						case FBS::Producer::TraceEventType::NACK:
-						{
-							newTraceEventTypes.nack = true;
-
-							break;
-						}
-						case FBS::Producer::TraceEventType::PLI:
-						{
-							newTraceEventTypes.pli = true;
-
-							break;
-						}
-						case FBS::Producer::TraceEventType::RTP:
-						{
-							newTraceEventTypes.rtp = true;
-
-							break;
-						}
-						case FBS::Producer::TraceEventType::SR:
-						{
-							newTraceEventTypes.sr = true;
-
-							break;
-						}
-					}
-				}
-
-				this->traceEventTypes = newTraceEventTypes;
+				// This may throw.
+				this->traceEventTypes = FbsConversions::ProducerTraceEventTypesFromFbs(body->events());
 
 				request->Accept();
 
@@ -481,7 +448,10 @@ namespace RTC
 
 			default:
 			{
-				MS_THROW_ERROR("unknown method '%s'", request->methodCStr);
+				MS_THROW_ERROR(
+				  "unknown method '%.*s'",
+				  static_cast<int>(request->methodStr.size()),
+				  request->methodStr.data());
 			}
 		}
 	}
@@ -492,15 +462,12 @@ namespace RTC
 
 		// NOTE: We want a switch here, as in every other notification handler.
 		// NOLINTNEXTLINE(readability-trivial-switch)
-		switch (notification->data->event())
+		switch (notification->data->body_type())
 		{
-			case Channel::ChannelNotification::Event::PRODUCER_SEND:
+			case Channel::ChannelNotification::Event::ProducerSend:
 			{
-				const auto* body = notification->data->body_as<FBS::Producer::SendNotification>();
-				const size_t len = body->data()->size();
-
-				// Increase receive transmission.
-				this->listener->OnProducerReceiveData(this, len);
+				const auto* const body = notification->data->body_as<FBS::RTC::ProducerSendNotification>();
+				const size_t len       = body->data()->size();
 
 				if (len > RTC::Consts::IncomingRtpPacketMaxSize)
 				{
@@ -526,6 +493,9 @@ namespace RTC
 					break;
 				}
 
+				// Increase receive transmission.
+				this->listener->OnProducerPacketReceived(this, len);
+
 				// Pass the packet to the parent transport.
 				this->listener->OnProducerReceiveRtpPacket(this, packet.get(), notification->receivedAtUs);
 
@@ -534,7 +504,10 @@ namespace RTC
 
 			default:
 			{
-				MS_ERROR("unknown event '%s'", notification->eventCStr);
+				MS_ERROR(
+				  "unknown event '%.*s'",
+				  static_cast<int>(notification->eventStr.size()),
+				  notification->eventStr.data());
 			}
 		}
 	}
@@ -546,7 +519,7 @@ namespace RTC
 		return this->rtpExtensionMapping.transportWideCc01 != 0 &&
 		       std::ranges::any_of(
 		         this->rtpParameters.codecs,
-		         [](const RTC::RtpCodecParameters& codec)
+		         [](const RTC::RTP::Types::RtpCodecParameters& codec)
 		         {
 			         return codec.HasRtcpFeedbackType("transport-cc");
 		         });
@@ -559,7 +532,7 @@ namespace RTC
 		return this->rtpExtensionMapping.absSendTime != 0 &&
 		       std::ranges::any_of(
 		         this->rtpParameters.codecs,
-		         [](const RTC::RtpCodecParameters& codec)
+		         [](const RTC::RTP::Types::RtpCodecParameters& codec)
 		         {
 			         return codec.HasRtcpFeedbackType("goog-remb");
 		         });
@@ -593,8 +566,10 @@ namespace RTC
 			return ReceiveRtpPacketResult::STREAM_NOT_FOUND;
 		}
 
-		ReceiveRtpPacketResult result;
-		bool isRtx{ false };
+		const ReceiveRtpPacketResult result = packet->GetSsrc() == rtpStream->GetSsrc()
+		                                        ? ReceiveRtpPacketResult::MEDIA
+		                                        : ReceiveRtpPacketResult::RETRANSMISSION;
+		const bool isRtx                    = result == ReceiveRtpPacketResult::RETRANSMISSION;
 
 		// Highest RTP timestamp of the stream before this packet is processed, so that it
 		// can be told afterwards whether this packet made it change.
@@ -603,14 +578,19 @@ namespace RTC
 		// Media packet.
 		if (packet->GetSsrc() == rtpStream->GetSsrc())
 		{
-			result = ReceiveRtpPacketResult::MEDIA;
-
 			// Process the packet.
 			if (!rtpStream->ReceivePacket(packet, receivedAtUs))
 			{
 				// May have to announce a new RTP stream to the listener.
 				if (this->mapSsrcRtpStream.size() > numRtpStreamsBefore)
 				{
+					// Request a key frame for this stream since its first packet is lost,
+					// even if it was a key frame.
+					if (this->keyFrameRequestManager && !this->paused)
+					{
+						this->keyFrameRequestManager->ForceKeyFrameNeeded(packet->GetSsrc());
+					}
+
 					NotifyNewRtpStream(rtpStream);
 				}
 
@@ -624,9 +604,6 @@ namespace RTC
 		// RTX packet.
 		else if (packet->GetSsrc() == rtpStream->GetRtxSsrc())
 		{
-			result = ReceiveRtpPacketResult::RETRANSMISSION;
-			isRtx  = true;
-
 			// Process the packet.
 			if (!rtpStream->ReceiveRtxPacket(packet, receivedAtUs))
 			{
@@ -652,7 +629,7 @@ namespace RTC
 			  packet->GetSsrc(),
 			  packet->GetSequenceNumber());
 
-			// Tell the keyFrameRequestManager.
+			// Tell the `keyFrameRequestManager`.
 			if (this->keyFrameRequestManager)
 			{
 				this->keyFrameRequestManager->KeyFrameReceived(packet->GetSsrc());
@@ -690,7 +667,7 @@ namespace RTC
 		// Mangle the packet before providing the listener with it.
 		if (!MangleRtpPacket(packet, rtpStream))
 		{
-			return ReceiveRtpPacketResult::DISCARDED;
+			return result;
 		}
 
 		// Discard the packet if, once RTX encoded and protected with SRTP, it could
@@ -706,7 +683,7 @@ namespace RTC
 			  packet->GetLength() + RTC::Consts::RtxOverhead + RTC::Consts::SrtpMaxOverhead,
 			  RTC::Consts::OutgoingRtpPacketMaxSize);
 
-			return ReceiveRtpPacketResult::DISCARDED;
+			return result;
 		}
 
 		// Post-process the packet.
@@ -718,6 +695,31 @@ namespace RTC
 		this->listener->OnProducerRtpPacketReceived(this, packet);
 
 		return result;
+	}
+
+	void Producer::ReceiveRtpPacketFailedDecryption(uint32_t ssrc)
+	{
+		MS_TRACE();
+
+		const auto it = this->mapSsrcRtpStream.find(ssrc);
+
+		if (it != this->mapSsrcRtpStream.end())
+		{
+			auto* const rtpStream = it->second.get();
+
+			rtpStream->ReceivePacketFailedDecryption();
+
+			return;
+		}
+
+		const auto rtxIt = this->mapRtxSsrcRtpStream.find(ssrc);
+
+		if (rtxIt != this->mapRtxSsrcRtpStream.end())
+		{
+			auto* const rtpStream = rtxIt->second;
+
+			rtpStream->ReceivePacketFailedDecryption();
+		}
 	}
 
 	void Producer::ReceiveRtcpSenderReportPacket(
@@ -757,6 +759,36 @@ namespace RTC
 		MS_DEBUG_TAG(rtcp, "RtpStream not found [ssrc:%" PRIu32 "]", ssrc);
 	}
 
+	void Producer::ReceiveRtcpBye(uint32_t ssrc)
+	{
+		MS_TRACE();
+
+		const auto it = this->mapSsrcRtpStream.find(ssrc);
+
+		if (it != this->mapSsrcRtpStream.end())
+		{
+			auto* const rtpStream = it->second.get();
+
+			rtpStream->ReceiveRtcpBye();
+
+			return;
+		}
+
+		// If not found, check with RTX.
+		const auto it2 = this->mapRtxSsrcRtpStream.find(ssrc);
+
+		if (it2 != this->mapRtxSsrcRtpStream.end())
+		{
+			auto* const rtpStream = it2->second;
+
+			rtpStream->ReceiveRtxRtcpBye();
+
+			return;
+		}
+
+		MS_DEBUG_TAG(rtcp, "RtpStream not found [ssrc:%" PRIu32 "]", ssrc);
+	}
+
 	std::optional<float> Producer::ReceiveRtcpDlrrSubBlock(
 	  uint32_t ssrc, const RTC::RTCP::DlrrExtendedReport::SubBlock& subBlock, int64_t receivedAtUs)
 	{
@@ -780,10 +812,8 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		for (const auto& kv : this->mapSsrcRtpStream)
+		for (const auto& [ssrc, rtpStream] : this->mapSsrcRtpStream)
 		{
-			auto* const rtpStream = kv.second.get();
-
 			rtpStream->UpdateRttMs(rttMs);
 		}
 	}
@@ -819,7 +849,7 @@ namespace RTC
 		// nothing since we are gonna provide Consumers with the requested key frame
 		// right now.
 		//
-		// NOTE: We know that this may only happen before calling MangleRtpPacket()
+		// NOTE: We know that this may only happen before calling `MangleRtpPacket()`
 		// so the SSRC of the packet is still the original one and not the mapped one.
 		if (
 		  this->currentRtpPacket && this->currentRtpPacket->GetSsrc() == ssrc &&
@@ -868,13 +898,13 @@ namespace RTC
 		for (size_t i{ 0 }; i < this->rtpParameters.encodings.size(); ++i)
 		{
 			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-			const auto& encoding     = this->rtpParameters.encodings[i];
-			const auto* mediaCodec   = this->rtpParameters.GetCodecForEncoding(encoding);
-			const auto* rtxCodec     = this->rtpParameters.GetRtxCodecForEncoding(encoding);
-			const bool isMediaPacket = (mediaCodec->payloadType == payloadType);
-			const bool isRtxPacket   = (rtxCodec && rtxCodec->payloadType == payloadType);
+			const auto& encoding       = this->rtpParameters.encodings[i];
+			const auto& mediaCodec     = this->rtpParameters.GetCodecForEncoding(encoding);
+			const auto* const rtxCodec = this->rtpParameters.GetRtxCodecForEncoding(encoding);
+			const bool isMediaPacket   = (mediaCodec.payloadType == payloadType);
+			const bool isRtxPacket     = (rtxCodec && rtxCodec->payloadType == payloadType);
 
-			if (isMediaPacket && encoding.ssrc != 0 && encoding.ssrc == ssrc)
+			if (isMediaPacket && encoding.ssrc == ssrc)
 			{
 				// Ensure no stream was already created for this encoding (e.g. via RID
 				// lookup with a different ssrc).
@@ -887,11 +917,13 @@ namespace RTC
 					return nullptr;
 				}
 
-				auto* const rtpStream = CreateRtpStream(packet, *mediaCodec, i);
+				auto* const rtpStream = CreateRtpStream(packet, mediaCodec, i);
 
 				return rtpStream;
 			}
-			else if (isRtxPacket && encoding.hasRtx && encoding.rtx.ssrc != 0 && encoding.rtx.ssrc == ssrc)
+			else if (
+			  isRtxPacket && encoding.rtx.has_value() && encoding.rtx.value().ssrc != 0 &&
+			  encoding.rtx.value().ssrc == ssrc)
 			{
 				// NOTE: Look the stream up by encoding index, since it may have been
 				// created via RID lookup with a ssrc other than the encoding one.
@@ -939,18 +971,16 @@ namespace RTC
 					continue;
 				}
 
-				const auto* mediaCodec   = this->rtpParameters.GetCodecForEncoding(encoding);
-				const auto* rtxCodec     = this->rtpParameters.GetRtxCodecForEncoding(encoding);
-				const bool isMediaPacket = (mediaCodec->payloadType == payloadType);
-				const bool isRtxPacket   = (rtxCodec && rtxCodec->payloadType == payloadType);
+				const auto& mediaCodec     = this->rtpParameters.GetCodecForEncoding(encoding);
+				const auto* const rtxCodec = this->rtpParameters.GetRtxCodecForEncoding(encoding);
+				const bool isMediaPacket   = (mediaCodec.payloadType == payloadType);
+				const bool isRtxPacket     = (rtxCodec && rtxCodec->payloadType == payloadType);
 
 				if (isMediaPacket)
 				{
 					// Ensure no other stream already exists with same RID.
-					for (const auto& kv : this->mapSsrcRtpStream)
+					for (const auto& [streamSsrc, rtpStream] : this->mapSsrcRtpStream)
 					{
-						const auto* rtpStream = kv.second.get();
-
 						if (rtpStream->GetRid() == rid)
 						{
 							MS_WARN_TAG(
@@ -960,17 +990,15 @@ namespace RTC
 						}
 					}
 
-					auto* const rtpStream = CreateRtpStream(packet, *mediaCodec, i);
+					auto* const rtpStream = CreateRtpStream(packet, mediaCodec, i);
 
 					return rtpStream;
 				}
 				else if (isRtxPacket)
 				{
 					// Ensure a stream already exists with same RID.
-					for (const auto& kv : this->mapSsrcRtpStream)
+					for (const auto& [streamSsrc, rtpStream] : this->mapSsrcRtpStream)
 					{
-						auto* const rtpStream = kv.second.get();
-
 						if (rtpStream->GetRid() == rid)
 						{
 							// Ensure no RTX ssrc was previously detected.
@@ -985,9 +1013,9 @@ namespace RTC
 							rtpStream->SetRtx(payloadType, ssrc);
 
 							// Insert the new RTX ssrc into the map.
-							this->mapRtxSsrcRtpStream[ssrc] = rtpStream;
+							this->mapRtxSsrcRtpStream[ssrc] = rtpStream.get();
 
-							return rtpStream;
+							return rtpStream.get();
 						}
 					}
 
@@ -1005,17 +1033,18 @@ namespace RTC
 		// If not found, and there is a single encoding without ssrc and RID, this
 		// may be the media or RTX stream.
 		if (
+		  this->rtpParameters.encodings.size() == 1 &&
 		  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-		  this->rtpParameters.encodings.size() == 1 && this->rtpParameters.encodings[0].ssrc == 0 &&
+		  !this->rtpParameters.encodings[0].ssrc.has_value() &&
 		  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		  this->rtpParameters.encodings[0].rid.empty())
 		{
 			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-			const auto& encoding     = this->rtpParameters.encodings[0];
-			const auto* mediaCodec   = this->rtpParameters.GetCodecForEncoding(encoding);
-			const auto* rtxCodec     = this->rtpParameters.GetRtxCodecForEncoding(encoding);
-			const bool isMediaPacket = (mediaCodec->payloadType == payloadType);
-			const bool isRtxPacket   = (rtxCodec && rtxCodec->payloadType == payloadType);
+			const auto& encoding       = this->rtpParameters.encodings[0];
+			const auto& mediaCodec     = this->rtpParameters.GetCodecForEncoding(encoding);
+			const auto* const rtxCodec = this->rtpParameters.GetRtxCodecForEncoding(encoding);
+			const bool isMediaPacket   = (mediaCodec.payloadType == payloadType);
+			const bool isRtxPacket     = (rtxCodec && rtxCodec->payloadType == payloadType);
 
 			if (isMediaPacket)
 			{
@@ -1029,7 +1058,7 @@ namespace RTC
 					return nullptr;
 				}
 
-				auto* const rtpStream = CreateRtpStream(packet, *mediaCodec, 0);
+				auto* const rtpStream = CreateRtpStream(packet, mediaCodec, 0);
 
 				return rtpStream;
 			}
@@ -1070,7 +1099,9 @@ namespace RTC
 	}
 
 	RTC::RTP::RtpStreamRecv* Producer::CreateRtpStream(
-	  const RTC::RTP::Packet* packet, const RTC::RtpCodecParameters& mediaCodec, size_t encodingIdx)
+	  const RTC::RTP::Packet* packet,
+	  const RTC::RTP::Types::RtpCodecParameters& mediaCodec,
+	  size_t encodingIdx)
 	{
 		MS_TRACE();
 
@@ -1156,8 +1187,8 @@ namespace RTC
 
 		// Only perform RTP inactivity check on simulcast and only if there are
 		// more than 1 stream.
-		const bool useRtpInactivityCheck =
-		  this->type == RtpParameters::Type::SIMULCAST && this->rtpMapping.encodings.size() > 1;
+		const bool useRtpInactivityCheck = this->type == RTC::RTP::Types::RtpParametersType::SIMULCAST &&
+		                                   this->rtpMapping.encodings.size() > 1;
 
 		// Create a RtpStreamRecv for receiving a media stream.
 		auto rtpStreamUniquePtr = std::make_unique<RTC::RTP::RtpStreamRecv>(
@@ -1228,20 +1259,17 @@ namespace RTC
 
 		// Mangle RTP header extensions.
 		{
-			static thread_local uint8_t buffer[4096];
-			static thread_local std::vector<RTC::RTP::Packet::Extension> extensions;
-
 			// This happens just once.
-			if (extensions.capacity() != 24)
+			if (RtpExtensions.capacity() != 24)
 			{
-				extensions.reserve(24);
+				RtpExtensions.reserve(24);
 			}
 
-			extensions.clear();
+			RtpExtensions.clear();
 
 			uint8_t* extenValue;
 			uint8_t extenLen;
-			uint8_t* bufferPtr{ buffer };
+			uint8_t* bufferPtr{ RtpExtensionsBuffer };
 			const uint8_t* dependencyDescriptorValue{ nullptr };
 			uint8_t dependencyDescriptorLen{ 0 };
 
@@ -1249,9 +1277,9 @@ namespace RTC
 			{
 				extenLen = RTC::Consts::MidRtpExtensionMaxLength;
 
-				extensions.emplace_back(
-				  /*type*/ RTC::RtpHeaderExtensionUri::Type::MID,
-				  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::MID),
+				RtpExtensions.emplace_back(
+				  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::MID,
+				  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::MID),
 				  /*len*/ extenLen,
 				  /*value*/ bufferPtr);
 
@@ -1270,9 +1298,9 @@ namespace RTC
 
 				Utils::Byte::Set2Bytes(bufferPtr, 0, wideSeqNumber);
 
-				extensions.emplace_back(
-				  /*type*/ RTC::RtpHeaderExtensionUri::Type::TRANSPORT_WIDE_CC_01,
-				  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::TRANSPORT_WIDE_CC_01),
+				RtpExtensions.emplace_back(
+				  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::TRANSPORT_WIDE_CC_01,
+				  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::TRANSPORT_WIDE_CC_01),
 				  /*len*/ extenLen,
 				  /*value*/ bufferPtr);
 
@@ -1313,16 +1341,19 @@ namespace RTC
 					if (remoteClockOffsetQ32x32.has_value())
 					{
 						const auto absCaptureTimestamp = Utils::Byte::Get8Bytes(extenValue, 0);
+
 						// Offset between the clock of the capture system and the clock of the sender
 						// of this stream, as told by that sender. There is none when the extension
 						// comes in its shortened form, which is what a sender that captures its own
 						// media sends.
 						const int64_t incomingCaptureClockOffset =
 						  extenLen == 16 ? static_cast<int64_t>(Utils::Byte::Get8Bytes(extenValue, 8)) : 0;
+
 						// NOTE: The estimator gives our own clock minus the one of the sender, so
 						// subtracting it adds the offset of the sender against ours.
-						const int64_t captureClockOffset =
-						  incomingCaptureClockOffset - remoteClockOffsetQ32x32.value();
+						const auto captureClockOffset = static_cast<int64_t>(
+						  static_cast<uint64_t>(incomingCaptureClockOffset) -
+						  static_cast<uint64_t>(remoteClockOffsetQ32x32.value()));
 
 						// The extension is always forwarded in its extended form, since the capture
 						// clock offset is always written.
@@ -1331,9 +1362,9 @@ namespace RTC
 						Utils::Byte::Set8Bytes(bufferPtr, 0, absCaptureTimestamp);
 						Utils::Byte::Set8Bytes(bufferPtr, 8, static_cast<uint64_t>(captureClockOffset));
 
-						extensions.emplace_back(
-						  /*type*/ RTC::RtpHeaderExtensionUri::Type::ABS_CAPTURE_TIME,
-						  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::ABS_CAPTURE_TIME),
+						RtpExtensions.emplace_back(
+						  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_CAPTURE_TIME,
+						  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_CAPTURE_TIME),
 						  /*len*/ extenLen,
 						  /*value*/ bufferPtr);
 
@@ -1350,9 +1381,9 @@ namespace RTC
 				{
 					std::memcpy(bufferPtr, extenValue, extenLen);
 
-					extensions.emplace_back(
-					  /*type*/ RTC::RtpHeaderExtensionUri::Type::PLAYOUT_DELAY,
-					  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::PLAYOUT_DELAY),
+					RtpExtensions.emplace_back(
+					  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::PLAYOUT_DELAY,
+					  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::PLAYOUT_DELAY),
 					  /*len*/ extenLen,
 					  /*value*/ bufferPtr);
 
@@ -1373,9 +1404,9 @@ namespace RTC
 				{
 					std::memcpy(bufferPtr, extenValue, extenLen);
 
-					extensions.emplace_back(
-					  /*type*/ RTC::RtpHeaderExtensionUri::Type::MEDIASOUP_PACKET_ID,
-					  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::MEDIASOUP_PACKET_ID),
+					RtpExtensions.emplace_back(
+					  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::MEDIASOUP_PACKET_ID,
+					  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::MEDIASOUP_PACKET_ID),
 					  /*len*/ extenLen,
 					  /*value*/ bufferPtr);
 
@@ -1387,9 +1418,9 @@ namespace RTC
 
 					Utils::Byte::Set4Bytes(bufferPtr, 0, RTC::RTP::Packet::GetNextMediasoupPacketId());
 
-					extensions.emplace_back(
-					  /*type*/ RTC::RtpHeaderExtensionUri::Type::MEDIASOUP_PACKET_ID,
-					  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::MEDIASOUP_PACKET_ID),
+					RtpExtensions.emplace_back(
+					  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::MEDIASOUP_PACKET_ID,
+					  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::MEDIASOUP_PACKET_ID),
 					  /*len*/ extenLen,
 					  /*value*/ bufferPtr);
 
@@ -1397,7 +1428,7 @@ namespace RTC
 				}
 			}
 
-			if (this->kind == RTC::Media::Kind::AUDIO)
+			if (this->kind == RTC::RTP::Types::MediaKind::AUDIO)
 			{
 				// Proxy urn:ietf:params:rtp-hdrext:ssrc-audio-level.
 				{
@@ -1407,9 +1438,9 @@ namespace RTC
 					{
 						std::memcpy(bufferPtr, extenValue, extenLen);
 
-						extensions.emplace_back(
-						  /*type*/ RTC::RtpHeaderExtensionUri::Type::SSRC_AUDIO_LEVEL,
-						  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::SSRC_AUDIO_LEVEL),
+						RtpExtensions.emplace_back(
+						  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::SSRC_AUDIO_LEVEL,
+						  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::SSRC_AUDIO_LEVEL),
 						  /*len*/ extenLen,
 						  /*value*/ bufferPtr);
 
@@ -1418,7 +1449,7 @@ namespace RTC
 					}
 				}
 			}
-			else if (this->kind == RTC::Media::Kind::VIDEO)
+			else if (this->kind == RTC::RTP::Types::MediaKind::VIDEO)
 			{
 				// Add http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time.
 				// NOTE: This is for REMB.
@@ -1430,9 +1461,9 @@ namespace RTC
 
 					Utils::Byte::Set3Bytes(bufferPtr, 0, absSendTime);
 
-					extensions.emplace_back(
-					  /*type*/ RTC::RtpHeaderExtensionUri::Type::ABS_SEND_TIME,
-					  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::ABS_SEND_TIME),
+					RtpExtensions.emplace_back(
+					  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_SEND_TIME,
+					  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_SEND_TIME),
 					  /*len*/ extenLen,
 					  /*value*/ bufferPtr);
 
@@ -1469,9 +1500,9 @@ namespace RTC
 							extenLen = maxExtenLen;
 						}
 
-						extensions.emplace_back(
-						  /*type*/ RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR,
-						  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR),
+						RtpExtensions.emplace_back(
+						  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR,
+						  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR),
 						  /*len*/ extenLen,
 						  /*value*/ bufferPtr);
 
@@ -1488,9 +1519,9 @@ namespace RTC
 					{
 						std::memcpy(bufferPtr, extenValue, extenLen);
 
-						extensions.emplace_back(
-						  /*type*/ RTC::RtpHeaderExtensionUri::Type::VIDEO_ORIENTATION,
-						  /*id*/ static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::VIDEO_ORIENTATION),
+						RtpExtensions.emplace_back(
+						  /*type*/ RTC::RTP::Types::RtpHeaderExtensionUriType::VIDEO_ORIENTATION,
+						  /*id*/ static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::VIDEO_ORIENTATION),
 						  /*len*/ extenLen,
 						  /*value*/ bufferPtr);
 
@@ -1500,7 +1531,7 @@ namespace RTC
 				}
 			}
 
-			if (!packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::Auto, extensions))
+			if (!packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::Auto, RtpExtensions))
 			{
 				MS_WARN_TAG(
 				  rtp,
@@ -1545,7 +1576,7 @@ namespace RTC
 			}
 		}
 
-		if (this->kind == RTC::Media::Kind::VIDEO)
+		if (this->kind == RTC::RTP::Types::MediaKind::VIDEO)
 		{
 			bool camera{ false };
 			bool flip{ false };
@@ -1563,17 +1594,13 @@ namespace RTC
 				this->videoOrientation.flip     = flip;
 				this->videoOrientation.rotation = rotation;
 
-				const auto notification = FBS::Producer::CreateVideoOrientationChangeNotification(
+				const auto notification = FBS::RTC::CreateProducerVideoOrientationChangeNotification(
 				  this->shared->GetChannelNotifier()->GetBufferBuilder(),
 				  this->videoOrientation.camera,
 				  this->videoOrientation.flip,
 				  this->videoOrientation.rotation);
 
-				this->shared->GetChannelNotifier()->Emit(
-				  this->id,
-				  FBS::Notification::Event::PRODUCER_VIDEO_ORIENTATION_CHANGE,
-				  FBS::Notification::Body::Producer_VideoOrientationChangeNotification,
-				  notification);
+				this->shared->GetChannelNotifier()->Emit(this->id, notification);
 			}
 		}
 	}
@@ -1582,7 +1609,7 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		std::vector<flatbuffers::Offset<FBS::Producer::Score>> scores;
+		std::vector<flatbuffers::Offset<FBS::RTC::ProducerScore>> scores;
 
 		for (const auto* rtpStream : this->rtpStreamByEncodingIdx)
 		{
@@ -1592,7 +1619,7 @@ namespace RTC
 			}
 
 			scores.emplace_back(
-			  FBS::Producer::CreateScoreDirect(
+			  FBS::RTC::CreateProducerScoreDirect(
 			    this->shared->GetChannelNotifier()->GetBufferBuilder(),
 			    rtpStream->GetEncodingIdx(),
 			    rtpStream->GetSsrc(),
@@ -1600,14 +1627,10 @@ namespace RTC
 			    rtpStream->GetScore()));
 		}
 
-		const auto notification = FBS::Producer::CreateScoreNotificationDirect(
+		const auto notification = FBS::RTC::CreateProducerScoreNotificationDirect(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(), std::addressof(scores));
 
-		this->shared->GetChannelNotifier()->Emit(
-		  this->id,
-		  FBS::Notification::Event::PRODUCER_SCORE,
-		  FBS::Notification::Body::Producer_ScoreNotification,
-		  notification);
+		this->shared->GetChannelNotifier()->Emit(this->id, notification);
 	}
 
 	void Producer::EmitTraceEventRtpAndKeyFrameTypes(const RTC::RTP::Packet* packet, bool isRtx) const
@@ -1618,15 +1641,15 @@ namespace RTC
 		{
 			const auto rtpPacketDump =
 			  packet->FillBuffer(this->shared->GetChannelNotifier()->GetBufferBuilder());
-			const auto traceInfo = FBS::Producer::CreateKeyFrameTraceInfo(
+			const auto traceInfo = FBS::RTC::CreateProducerKeyFrameTraceInfo(
 			  this->shared->GetChannelNotifier()->GetBufferBuilder(), rtpPacketDump, isRtx);
 
-			const auto notification = FBS::Producer::CreateTraceNotification(
+			const auto notification = FBS::RTC::CreateProducerTraceNotification(
 			  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-			  FBS::Producer::TraceEventType::KEYFRAME,
-			  static_cast<uint64_t>(this->shared->GetTimeMs()),
-			  FBS::Common::TraceDirection::DIRECTION_IN,
-			  FBS::Producer::TraceInfo::KeyFrameTraceInfo,
+			  FBS::RTC::ProducerTypes::TraceEventType::KEYFRAME,
+			  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+			  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_IN,
+			  FBS::RTC::ProducerTraceInfo::ProducerKeyFrameTraceInfo,
 			  traceInfo.Union());
 
 			EmitTraceEvent(notification);
@@ -1635,15 +1658,15 @@ namespace RTC
 		{
 			const auto rtpPacketDump =
 			  packet->FillBuffer(this->shared->GetChannelNotifier()->GetBufferBuilder());
-			const auto traceInfo = FBS::Producer::CreateRtpTraceInfo(
+			const auto traceInfo = FBS::RTC::CreateProducerRtpTraceInfo(
 			  this->shared->GetChannelNotifier()->GetBufferBuilder(), rtpPacketDump, isRtx);
 
-			const auto notification = FBS::Producer::CreateTraceNotification(
+			const auto notification = FBS::RTC::CreateProducerTraceNotification(
 			  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-			  FBS::Producer::TraceEventType::RTP,
-			  static_cast<uint64_t>(this->shared->GetTimeMs()),
-			  FBS::Common::TraceDirection::DIRECTION_IN,
-			  FBS::Producer::TraceInfo::RtpTraceInfo,
+			  FBS::RTC::ProducerTypes::TraceEventType::RTP,
+			  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+			  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_IN,
+			  FBS::RTC::ProducerTraceInfo::ProducerRtpTraceInfo,
 			  traceInfo.Union());
 
 			EmitTraceEvent(notification);
@@ -1659,15 +1682,15 @@ namespace RTC
 			return;
 		}
 
-		const auto traceInfo = FBS::Producer::CreatePliTraceInfo(
+		const auto traceInfo = FBS::RTC::CreateProducerPliTraceInfo(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(), ssrc);
 
-		const auto notification = FBS::Producer::CreateTraceNotification(
+		const auto notification = FBS::RTC::CreateProducerTraceNotification(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-		  FBS::Producer::TraceEventType::PLI,
-		  static_cast<uint64_t>(this->shared->GetTimeMs()),
-		  FBS::Common::TraceDirection::DIRECTION_OUT,
-		  FBS::Producer::TraceInfo::PliTraceInfo,
+		  FBS::RTC::ProducerTypes::TraceEventType::PLI,
+		  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+		  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_OUT,
+		  FBS::RTC::ProducerTraceInfo::ProducerPliTraceInfo,
 		  traceInfo.Union());
 
 		EmitTraceEvent(notification);
@@ -1682,15 +1705,15 @@ namespace RTC
 			return;
 		}
 
-		const auto traceInfo = FBS::Producer::CreateFirTraceInfo(
+		const auto traceInfo = FBS::RTC::CreateProducerFirTraceInfo(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(), ssrc);
 
-		const auto notification = FBS::Producer::CreateTraceNotification(
+		const auto notification = FBS::RTC::CreateProducerTraceNotification(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-		  FBS::Producer::TraceEventType::FIR,
-		  static_cast<uint64_t>(this->shared->GetTimeMs()),
-		  FBS::Common::TraceDirection::DIRECTION_OUT,
-		  FBS::Producer::TraceInfo::FirTraceInfo,
+		  FBS::RTC::ProducerTypes::TraceEventType::FIR,
+		  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+		  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_OUT,
+		  FBS::RTC::ProducerTraceInfo::ProducerFirTraceInfo,
 		  traceInfo.Union());
 
 		EmitTraceEvent(notification);
@@ -1705,11 +1728,11 @@ namespace RTC
 			return;
 		}
 
-		const auto notification = FBS::Producer::CreateTraceNotification(
+		const auto notification = FBS::RTC::CreateProducerTraceNotification(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-		  FBS::Producer::TraceEventType::NACK,
-		  static_cast<uint64_t>(this->shared->GetTimeMs()),
-		  FBS::Common::TraceDirection::DIRECTION_OUT);
+		  FBS::RTC::ProducerTypes::TraceEventType::NACK,
+		  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+		  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_OUT);
 
 		EmitTraceEvent(notification);
 	}
@@ -1726,7 +1749,7 @@ namespace RTC
 
 		const Utils::Time::Ntp ntp = senderReportPacket->GetNtp();
 
-		const auto traceInfo = FBS::Producer::CreateSrTraceInfo(
+		const auto traceInfo = FBS::RTC::CreateProducerSrTraceInfo(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
 		  senderReportPacket->GetSsrc(),
 		  ntp.seconds,
@@ -1735,27 +1758,23 @@ namespace RTC
 		  senderReportPacket->GetPacketCount(),
 		  senderReportPacket->GetOctetCount());
 
-		const auto notification = FBS::Producer::CreateTraceNotification(
+		const auto notification = FBS::RTC::CreateProducerTraceNotification(
 		  this->shared->GetChannelNotifier()->GetBufferBuilder(),
-		  FBS::Producer::TraceEventType::SR,
-		  static_cast<uint64_t>(this->shared->GetTimeMs()),
-		  FBS::Common::TraceDirection::DIRECTION_IN,
-		  FBS::Producer::TraceInfo::SrTraceInfo,
+		  FBS::RTC::ProducerTypes::TraceEventType::SR,
+		  static_cast<uint64_t>(this->shared->GetTimeEpochMs()),
+		  FBS::RTC::ProducerTypes::TraceDirection::DIRECTION_IN,
+		  FBS::RTC::ProducerTraceInfo::ProducerSrTraceInfo,
 		  traceInfo.Union());
 
 		EmitTraceEvent(notification);
 	}
 
 	void Producer::EmitTraceEvent(
-	  const flatbuffers::Offset<FBS::Producer::TraceNotification>& notification) const
+	  const flatbuffers::Offset<FBS::RTC::ProducerTraceNotification>& notification) const
 	{
 		MS_TRACE();
 
-		this->shared->GetChannelNotifier()->Emit(
-		  this->id,
-		  FBS::Notification::Event::PRODUCER_TRACE,
-		  FBS::Notification::Body::Producer_TraceNotification,
-		  notification);
+		this->shared->GetChannelNotifier()->Emit(this->id, notification);
 	}
 
 	void Producer::OnRtpStreamScore(RTC::RTP::RtpStream* rtpStream, uint8_t score, uint8_t previousScore)

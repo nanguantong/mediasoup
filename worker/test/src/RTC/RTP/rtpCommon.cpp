@@ -1,10 +1,9 @@
 #include "test/include/RTC/RTP/rtpCommon.hpp" // in worker/test/include/
-#include "test/include/testHelpers.hpp"
 
 namespace rtpCommon
 {
 	// NOTE: Buffers must be 4-byte aligned since RTP packet parsing casts them
-	// to structs (e.g. FixedHeader, HeaderExtension) that require 4-byte
+	// to structs (e.g. `FixedHeader`, `HeaderExtension`) that require 4-byte
 	// alignment. Without this, accessing multi-byte fields would be undefined
 	// behavior on strict-alignment architectures.
 	alignas(4) thread_local uint8_t FactoryBuffer[];

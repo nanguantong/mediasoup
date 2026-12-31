@@ -8,12 +8,16 @@ on:
       - '!worker/**/*.md'
       - '!worker/.clang-tidy'
       - '!worker/.clangd'
+      - '!worker/Cargo.toml'
       - '!worker/Dockerfile*'
+      - '!worker/Makefile'
+      - '!worker/build.rs'
       - '!worker/deps/**'
       - '!worker/fuzzer/new-corpus/**'
       - '!worker/fuzzer/reports/**'
       - '!worker/scripts/get-dep.sh'
       - '!worker/scripts/run-fuzzer.sh'
+      - '!worker/src/lib.rs'
       - '!worker/subprojects/.clang-tidy'
       - '.github/workflows/mediasoup-worker.yaml'
   pull_request:
@@ -22,12 +26,16 @@ on:
       - '!worker/**/*.md'
       - '!worker/.clang-tidy'
       - '!worker/.clangd'
+      - '!worker/Cargo.toml'
       - '!worker/Dockerfile*'
+      - '!worker/Makefile'
+      - '!worker/build.rs'
       - '!worker/deps/**'
       - '!worker/fuzzer/new-corpus/**'
       - '!worker/fuzzer/reports/**'
       - '!worker/scripts/get-dep.sh'
       - '!worker/scripts/run-fuzzer.sh'
+      - '!worker/src/lib.rs'
       - '!worker/subprojects/.clang-tidy'
       - '.github/workflows/mediasoup-worker.yaml'
   workflow_dispatch:
@@ -37,6 +45,9 @@ concurrency:
   # new workflow is triggered.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   # The `release` and `release:rust` npm scripts push a version-bump commit whose
@@ -138,6 +149,7 @@ jobs:
             build-type: Debug
             pip-break-system-packages: true
             run-lint: false
+            run-build-worker: true
             run-test: true
             run-test-asan-address: false
             run-test-asan-undefined: false
@@ -152,6 +164,7 @@ jobs:
             build-type: Release
             pip-break-system-packages: true
             run-lint: true
+            run-build-worker: true
             run-test: true
             run-test-asan-address: true
             run-test-asan-undefined: true
@@ -221,6 +234,7 @@ jobs:
             build-type: Release
             # No clang-format for Windows.
             run-lint: false
+            run-build-worker: true
             run-test: true
             # Address Sanitizer does not work on Windows.
             run-test-asan-address: false
@@ -246,15 +260,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 26
 
       - name: Configure cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.npm
@@ -299,11 +313,9 @@ jobs:
         name: invoke -r worker lint
         run: invoke -r worker lint
 
-      - name: invoke -r worker mediasoup-worker
+      - if: ${{ matrix.build.run-build-worker }}
+        name: invoke -r worker mediasoup-worker
         run: invoke -r worker mediasoup-worker
-
-      - name: invoke -r worker libmediasoup-worker
-        run: invoke -r worker libmediasoup-worker
 
       # NOTE: Sanitizer tests run before the regular ones since they report
       # issues (such as misaligned accesses) with file and line, whereas the
@@ -343,7 +355,7 @@ jobs:
 
       - if: ${{ failure() && matrix.build.quiet-tests }}
         name: Upload test logs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-logs-${{ matrix.build.os }}-${{ matrix.build.cc }}
           path: test*.log

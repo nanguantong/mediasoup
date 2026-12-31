@@ -20,6 +20,7 @@
 #include "RTC/SCTP/packet/errorCauses/UnrecognizedChunkTypeErrorCause.hpp"
 #include "RTC/SCTP/packet/parameters/HeartbeatInfoParameter.hpp"
 #include "RTC/SCTP/packet/parameters/StateCookieParameter.hpp"
+#include "RTC/SCTP/packet/parameters/ZeroChecksumAcceptableParameter.hpp"
 #include "RTC/SCTP/public/Message.hpp"
 #include "RTC/SCTP/public/SctpOptions.hpp"
 #include "RTC/SCTP/public/SctpTypes.hpp"
@@ -31,7 +32,6 @@
 #include "mocks/include/RTC/SCTP/association/MockAssociationListener.hpp"
 #include <array>
 #include <catch2/catch_test_macros.hpp>
-#include <span>
 #include <string_view>
 #include <vector>
 
@@ -50,10 +50,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		"sctp-delayed-ack", "sctp-heartbeat-interval", "sctp-heartbeat-timeout", "sctp-re-config"
 	};
 
-	/**
-	 * Builds the default SctpOptions used in tests. Tweaked to make timers
-	 * predictable. It's `static` because the local class below uses it.
-	 */
+	// Builds the default `SctpOptions` used in tests. Tweaked to make timers
+	// predictable. It's `static` because the local class below uses it.
 	static const auto MakeSctpOptions = []() -> RTC::SCTP::SctpOptions
 	{
 		RTC::SCTP::SctpOptions sctpOptions;
@@ -122,17 +120,13 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		RTC::SCTP::Association association;
 	};
 
-	/**
-	 * Parses a previously consumed sent packet buffer into a `SCTP::Packet`.
-	 */
+	// Parses a previously consumed sent packet buffer into a `RTC::SCTP::Packet`.
 	const auto parsePacket = [](const std::vector<uint8_t>& buffer) -> std::unique_ptr<RTC::SCTP::Packet>
 	{
 		return std::unique_ptr<RTC::SCTP::Packet>(RTC::SCTP::Packet::Parse(buffer.data(), buffer.size()));
 	};
 
-	/**
-	 * Returns true if the packet contains a single chunk of the given type.
-	 */
+	// Returns true if the packet contains a single chunk of the given type.
 	const auto packetHasSingleChunkOfType =
 	  [&parsePacket](RTC::SCTP::Chunk::ChunkType chunkType, const std::vector<uint8_t>& buffer) -> bool
 	{
@@ -141,9 +135,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		return packet && packet->GetChunksCount() == 1 && packet->GetChunkAt(0)->GetType() == chunkType;
 	};
 
-	/**
-	 * Returns true if the packet contains a DATA or I-DATA chunk.
-	 */
+	// Returns true if the packet contains a DATA or I-DATA chunk.
 	const auto packetHasDataChunk = [&parsePacket](const std::vector<uint8_t>& buffer) -> bool
 	{
 		const auto packet = parsePacket(buffer);
@@ -152,9 +144,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		                  packet->GetFirstChunkOfType<RTC::SCTP::IDataChunk>() != nullptr);
 	};
 
-	/**
-	 * Delivers a single sent packet from `from` to `to`. The packet must exist.
-	 */
+	// Delivers a single sent packet from `from` to `to`. The packet must exist.
 	const auto deliverFirstSentPacket = [](AssociationUnderTest& from, AssociationUnderTest& to) -> void
 	{
 		const auto buffer = from.listener.ConsumeFirstSentPacket();
@@ -164,10 +154,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		to.association.ReceiveSctpData(buffer.data(), buffer.size(), to.shared.GetTimeUs());
 	};
 
-	/**
-	 * Delivers all currently queued packets between `a` and `z` back and forth
-	 * until neither has anything more to send.
-	 */
+	// Delivers all currently queued packets between `a` and `z` back and forth
+	// until neither has anything more to send.
 	const auto exchangeMessages = [](AssociationUnderTest& a, AssociationUnderTest& z) -> void
 	{
 		bool deliveredPacket{ false };
@@ -181,6 +169,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 			if (!bufferFromA.empty())
 			{
 				deliveredPacket = true;
+
 				z.association.ReceiveSctpData(bufferFromA.data(), bufferFromA.size(), z.shared.GetTimeUs());
 			}
 
@@ -189,15 +178,14 @@ SCENARIO("SCTP Association", "[sctp][association]")
 			if (!bufferFromZ.empty())
 			{
 				deliveredPacket = true;
+
 				a.association.ReceiveSctpData(bufferFromZ.data(), bufferFromZ.size(), a.shared.GetTimeUs());
 			}
 		} while (deliveredPacket);
 	};
 
-	/**
-	 * Fires every Association backoff timer that has expired, looping until none
-	 * remain expired.
-	 */
+	// Fires every Association backoff timer that has expired, looping until none
+	// remain expired.
 	const auto runTimers = [](const AssociationUnderTest& s) -> void
 	{
 		bool fired{ false };
@@ -208,9 +196,9 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 			for (const auto label : SctpTimerLabels)
 			{
-				auto* timer = s.shared.GetBackoffTimer(label);
+				auto* const timer = s.shared.GetBackoffTimer(label);
 
-				// NOTE: We must check `IsRunning()` because MockBackoffTimerHandle's
+				// NOTE: We must check `IsRunning()` because `MockBackoffTimerHandle`'s
 				// `EvaluateHasExpired()` only compares times. A stopped timer whose
 				// expiry time is in the past would otherwise be fired again and again.
 				if (timer && timer->IsRunning() && timer->EvaluateHasExpired())
@@ -221,10 +209,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		} while (fired);
 	};
 
-	/**
-	 * Advances the simulated clock of both associations by `durationMs` and fires
-	 * any timer that has expired.
-	 */
+	// Advances the simulated clock of both associations by `incrementMs` and fires
+	// any timer that has expired.
 	const auto advanceNowMs =
 	  [&runTimers](AssociationUnderTest& a, AssociationUnderTest& z, int64_t incrementMs) -> void
 	{
@@ -235,17 +221,15 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		runTimers(z);
 	};
 
-	/**
-	 * Returns the milliseconds left until the next running backoff timer of `s`
-	 * expires, or `std::nullopt` if `s` has no running timer.
-	 */
+	// Returns the milliseconds left until the next running backoff timer of `s`
+	// expires, or `std::nullopt` if `s` has no running timer.
 	const auto getTimeToNextTimeoutMs = [](AssociationUnderTest& s) -> std::optional<int64_t>
 	{
 		std::optional<int64_t> timeToNextTimeoutMs;
 
 		for (const auto label : SctpTimerLabels)
 		{
-			const auto* timer = s.shared.GetBackoffTimer(label);
+			const auto* const timer = s.shared.GetBackoffTimer(label);
 
 			if (!timer || !timer->IsRunning())
 			{
@@ -269,11 +253,9 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		return timeToNextTimeoutMs;
 	};
 
-	/**
-	 * Delivers all queued packets between `a` and `z`, then advances the simulated
-	 * clock to the next timer expiry, and repeats. Returns once neither has a
-	 * running timer or once `maxTimeoutMs` of simulated time has elapsed.
-	 */
+	// Delivers all queued packets between `a` and `z`, then advances the simulated
+	// clock to the next timer expiry, and repeats. Returns once neither has a
+	// running timer or once `maxTimeoutMs` of simulated time has elapsed.
 	const auto exchangeMessagesAndAdvanceTime =
 	  [&exchangeMessages, &getTimeToNextTimeoutMs, &advanceNowMs](
 	    AssociationUnderTest& a, AssociationUnderTest& z, int64_t maxTimeoutMs = 10000) -> void
@@ -312,10 +294,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		}
 	};
 
-	/**
-	 * Calls `Connect()` on `a` (the active peer) and drives the handshake to
-	 * completion against `z` (the passive peer).
-	 */
+	// Calls `Connect()` on `a` (the active peer) and drives the handshake to
+	// completion against `z` (the passive peer).
 	const auto connectAssociations = [&exchangeMessages](
 	                                   AssociationUnderTest& a, AssociationUnderTest& z) -> void
 	{
@@ -328,12 +308,10 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		REQUIRE(z.listener.CountOnAssociationConnectedCalls() == 1);
 	};
 
-	/**
-	 * Connects `a` (active) against `z` (passive) and returns `a`'s local
-	 * verification tag, i.e. the tag that the peer must put in packets sent to
-	 * `a`. It's captured from the COOKIE-ACK that `z` sends to `a`, and is needed
-	 * to craft raw packets to be injected into `a`.
-	 */
+	// Connects `a` (active) against `z` (passive) and returns `a`'s local
+	// verification tag, i.e. the tag that the peer must put in packets sent to
+	// `a`. It's captured from the COOKIE-ACK that `z` sends to `a`, and is needed
+	// to craft raw packets to be injected into `a`.
 	const auto connectAndGetVerificationTag = [&deliverFirstSentPacket, &parsePacket](
 	                                            AssociationUnderTest& a,
 	                                            AssociationUnderTest& z) -> uint32_t
@@ -346,7 +324,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		// Z reads COOKIE-ECHO, produces COOKIE-ACK.
 		deliverFirstSentPacket(a, z);
 
-		// Z now has a pending COOKIE-ACK destined to A; its verification tag is A's
+		// Z now has a pending COOKIE-ACK destined to A. Its verification tag is A's
 		// local verification tag.
 		const auto buffer = z.listener.ConsumeFirstSentPacket();
 
@@ -363,11 +341,9 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		return verificationTag;
 	};
 
-	/**
-	 * Creates an empty SCTP packet addressed to a peer, carrying the given
-	 * verification tag. `buffer` must outlive the returned packet, as the packet
-	 * is built in place on it.
-	 */
+	// Creates an empty SCTP packet addressed to a peer, carrying the given
+	// verification tag. `buffer` must outlive the returned packet, as the packet
+	// is built in place on it.
 	const auto buildPacket =
 	  [](std::vector<uint8_t>& buffer, uint32_t verificationTag) -> std::unique_ptr<RTC::SCTP::Packet>
 	{
@@ -381,9 +357,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		return packet;
 	};
 
-	/**
-	 * Writes the packet checksum and injects it into the given association.
-	 */
+	// Writes the packet checksum and injects it into the given association.
 	const auto injectPacket = [](AssociationUnderTest& target, RTC::SCTP::Packet* packet) -> void
 	{
 		packet->WriteCRC32cChecksum();
@@ -392,9 +366,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  packet->GetBuffer(), packet->GetLength(), target.shared.GetTimeUs());
 	};
 
-	/**
-	 * Enqueues a message to be sent on the given association.
-	 */
+	// Enqueues a message to be sent on the given association.
 	const auto sendMessage =
 	  [](
 	    AssociationUnderTest& s,
@@ -407,10 +379,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  RTC::SCTP::Message(streamId, ppid, std::move(payload)), sendMessageOptions);
 	};
 
-	/**
-	 * Consumes every received message on the given association and returns their
-	 * payload protocol identifiers, in the order they were received.
-	 */
+	// Consumes every received message on the given association and returns their
+	// payload protocol identifiers, in the order they were received.
 	const auto getReceivedMessagePpids = [](AssociationUnderTest& s) -> std::vector<uint32_t>
 	{
 		std::vector<uint32_t> ppids;
@@ -430,8 +400,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		return ppids;
 	};
 
-	// Has A connect and replies to its INIT with an INIT-ACK carrying a cookie of
-	// given length. Returns the verification tag of A, which packets sent to it
+	// Has A connect and reply to its INIT with an INIT-ACK carrying a cookie of
+	// the given length. Returns the verification tag of A, which packets sent to it
 	// must carry.
 	const auto replyToInit = [&parsePacket, &buildPacket, &injectPacket](
 	                           AssociationUnderTest& a, uint16_t cookieLength) -> uint32_t
@@ -443,7 +413,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(initPacket);
 
-		const auto* initChunk = initPacket->GetFirstChunkOfType<RTC::SCTP::InitChunk>();
+		const auto* const initChunk = initPacket->GetFirstChunkOfType<RTC::SCTP::InitChunk>();
 
 		REQUIRE(initChunk);
 
@@ -652,7 +622,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		for (size_t i = 0; i < maxInitRetransmissions; ++i)
 		{
-			advanceNowMs(a, z, a.sctpOptions.t1InitTimeoutMs * (1 << i));
+			advanceNowMs(a, z, a.sctpOptions.t1InitTimeoutMs * static_cast<int64_t>(uint64_t{ 1 } << i));
 
 			// INIT is resent.
 			REQUIRE(
@@ -661,7 +631,10 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		}
 
 		// Another timeout, after the max init retransmits.
-		advanceNowMs(a, z, a.sctpOptions.t1InitTimeoutMs * (1 << maxInitRetransmissions));
+		advanceNowMs(
+		  a,
+		  z,
+		  a.sctpOptions.t1InitTimeoutMs * static_cast<int64_t>(uint64_t{ 1 } << maxInitRetransmissions));
 
 		REQUIRE(a.association.GetAssociationState() == RTC::SCTP::Types::AssociationState::CLOSED);
 		REQUIRE(a.listener.HasFailed() == true);
@@ -718,7 +691,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		for (size_t i = 0; i < maxInitRetransmissions; ++i)
 		{
-			advanceNowMs(a, z, a.sctpOptions.t1CookieTimeoutMs * (1 << i));
+			advanceNowMs(a, z, a.sctpOptions.t1CookieTimeoutMs * static_cast<int64_t>(uint64_t{ 1 } << i));
 
 			// COOKIE-ECHO is resent.
 			REQUIRE(
@@ -727,7 +700,10 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		}
 
 		// Another timeout, after the max init retransmits.
-		advanceNowMs(a, z, a.sctpOptions.t1CookieTimeoutMs * (1 << maxInitRetransmissions));
+		advanceNowMs(
+		  a,
+		  z,
+		  a.sctpOptions.t1CookieTimeoutMs * static_cast<int64_t>(uint64_t{ 1 } << maxInitRetransmissions));
 
 		REQUIRE(a.association.GetAssociationState() == RTC::SCTP::Types::AssociationState::CLOSED);
 		REQUIRE(a.listener.HasFailed() == true);
@@ -750,9 +726,9 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		// Drop COOKIE-ACK, just to more easily verify shutdown protocol.
 		z.listener.ConsumeFirstSentPacket();
 
-		// As Association A has received INIT-ACK, it has a TCB and is connected,
-		// while Association Z needs to receive COOKIE-ECHO to get there. A still
-		// has timers running at this point.
+		// As Association A has received INIT-ACK it has a TCB, but it is still
+		// connecting, while Association Z has received COOKIE-ECHO and is
+		// connected. A still has timers running at this point.
 		REQUIRE(a.association.GetAssociationState() == RTC::SCTP::Types::AssociationState::CONNECTING);
 		REQUIRE(z.association.GetAssociationState() == RTC::SCTP::Types::AssociationState::CONNECTED);
 		REQUIRE(a.listener.CountOnAssociationConnectedCalls() == 0);
@@ -819,7 +795,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		for (size_t i = 0; i < maxRetransmissions; ++i)
 		{
-			advanceNowMs(a, z, a.sctpOptions.initialRtoMs * (1 << i));
+			advanceNowMs(a, z, a.sctpOptions.initialRtoMs * static_cast<int64_t>(uint64_t{ 1 } << i));
 
 			// SHUTDOWN is resent (and dropped).
 			REQUIRE(
@@ -829,7 +805,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		}
 
 		// The last expiry makes it abort the connection.
-		advanceNowMs(a, z, a.sctpOptions.initialRtoMs * (1 << maxRetransmissions));
+		advanceNowMs(
+		  a, z, a.sctpOptions.initialRtoMs * static_cast<int64_t>(uint64_t{ 1 } << maxRetransmissions));
 
 		REQUIRE(a.association.GetAssociationState() == RTC::SCTP::Types::AssociationState::CLOSED);
 		REQUIRE(a.listener.IsClosed() == true);
@@ -868,7 +845,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		for (uint16_t i{ 0 }; i < maxRetransmissions; ++i)
 		{
 			// Advance time to trigger timer expiry, which makes A resend SHUTDOWN-ACK.
-			advanceNowMs(a, z, a.sctpOptions.initialRtoMs * (1 << i));
+			advanceNowMs(a, z, a.sctpOptions.initialRtoMs * static_cast<int64_t>(uint64_t{ 1 } << i));
 
 			REQUIRE(
 			  packetHasSingleChunkOfType(
@@ -877,7 +854,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		}
 
 		// The last expiry makes it abort the association.
-		advanceNowMs(a, z, a.sctpOptions.initialRtoMs * (1 << maxRetransmissions));
+		advanceNowMs(
+		  a, z, a.sctpOptions.initialRtoMs * static_cast<int64_t>(uint64_t{ 1 } << maxRetransmissions));
 
 		REQUIRE(a.listener.IsClosed() == true);
 		REQUIRE(a.listener.GetClosedErrorKind() == RTC::SCTP::Types::ErrorKind::TOO_MANY_RETRIES);
@@ -908,6 +886,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		// Second shutdown while already shutting down, must be ignored.
 		a.association.Shutdown();
+
 		REQUIRE(a.listener.ConsumeFirstSentPacket().empty() == true);
 	}
 
@@ -928,6 +907,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		// Second shutdown while already shutting down, must be ignored.
 		a.association.Shutdown();
+
 		REQUIRE(a.listener.ConsumeFirstSentPacket().empty() == true);
 	}
 
@@ -979,6 +959,27 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(messageValue.GetStreamId() == 1);
 		REQUIRE(messageValue.GetPayloadProtocolId() == 53);
+	}
+
+	SECTION("doesn't send a message larger than the max send message size plus the message overhead")
+	{
+		auto sctpOptions = MakeSctpOptions();
+
+		sctpOptions.maxSendMessageSize = 100;
+		sctpOptions.maxMessageOverhead = 10;
+
+		AssociationUnderTest a(sctpOptions);
+		AssociationUnderTest z;
+
+		connectAssociations(a, z);
+
+		REQUIRE(
+		  sendMessage(a, /*streamId*/ 1, /*ppid*/ 53, std::vector<uint8_t>(110)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+
+		REQUIRE(
+		  sendMessage(a, /*streamId*/ 1, /*ppid*/ 53, std::vector<uint8_t>(111)) ==
+		  RTC::SCTP::Types::SendMessageStatus::ERROR_MESSAGE_TOO_LARGE);
 	}
 
 	SECTION("resends a packet when the T3-RTX timer expires")
@@ -1190,7 +1191,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 			REQUIRE(packet);
 
-			const auto* iDataChunk = packet->GetFirstChunkOfType<RTC::SCTP::IDataChunk>();
+			const auto* const iDataChunk = packet->GetFirstChunkOfType<RTC::SCTP::IDataChunk>();
 
 			REQUIRE(iDataChunk);
 
@@ -1209,7 +1210,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 				return std::nullopt;
 			}
 
-			const auto* iForwardTsnChunk = packet->GetFirstChunkOfType<RTC::SCTP::IForwardTsnChunk>();
+			const auto* const iForwardTsnChunk = packet->GetFirstChunkOfType<RTC::SCTP::IForwardTsnChunk>();
 
 			if (!iForwardTsnChunk)
 			{
@@ -1278,9 +1279,10 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		REQUIRE(lastPacket->GetChunkAt(0)->GetType() == RTC::SCTP::Chunk::ChunkType::I_FORWARD_TSN);
 		REQUIRE(lastPacket->GetChunkAt(1)->GetType() == RTC::SCTP::Chunk::ChunkType::I_DATA);
 
-		const auto* lastIForwardTsnChunk =
+		const auto* const lastIForwardTsnChunk =
 		  static_cast<const RTC::SCTP::IForwardTsnChunk*>(lastPacket->GetChunkAt(0));
-		const auto* lastIDataChunk = static_cast<const RTC::SCTP::IDataChunk*>(lastPacket->GetChunkAt(1));
+		const auto* const lastIDataChunk =
+		  static_cast<const RTC::SCTP::IDataChunk*>(lastPacket->GetChunkAt(1));
 
 		REQUIRE(lastIForwardTsnChunk->GetNewCumulativeTsn() == lostTsn2);
 		REQUIRE(lastIDataChunk->GetPayloadProtocolId() == 60);
@@ -1304,13 +1306,13 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  packetHasSingleChunkOfType(RTC::SCTP::Chunk::ChunkType::HEARTBEAT_REQUEST, buffer) == true);
 
 		const auto packet = parsePacket(buffer);
-		const auto* heartbeatRequestChunk =
+		const auto* const heartbeatRequestChunk =
 		  packet->GetFirstChunkOfType<RTC::SCTP::HeartbeatRequestChunk>();
-		const auto* heartbeatInfoParameter =
+		const auto* const heartbeatInfoParameter =
 		  heartbeatRequestChunk->GetFirstParameterOfType<RTC::SCTP::HeartbeatInfoParameter>();
 
 		REQUIRE(heartbeatInfoParameter);
-		// NOTE: 8 is HeartbeatInfoLength in HeartbeatHandler.cpp.
+		// NOTE: 8 is `HeartbeatInfoLength` in "HeartbeatHandler.cpp".
 		REQUIRE(heartbeatInfoParameter->GetInfoLength() == 8);
 
 		// Whatever Z sent before receiving the HEARTBEAT-REQUEST cannot be the
@@ -1334,12 +1336,12 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 	SECTION("sends many messages")
 	{
+		constexpr size_t Iterations{ 100 };
+
 		AssociationUnderTest a;
 		AssociationUnderTest z;
 
 		connectAssociations(a, z);
-
-		constexpr size_t Iterations{ 100 };
 
 		std::vector<RTC::SCTP::Message> messages;
 
@@ -1418,6 +1420,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		REQUIRE(a.association.MakeMetrics()->txPacketsCount == 2);
 		REQUIRE(a.association.MakeMetrics()->rxPacketsCount == 2);
 		REQUIRE(a.association.MakeMetrics()->txMessagesCount == 0);
+		REQUIRE(a.association.MakeMetrics()->srttMs.has_value() == false);
 		// NOLINTEND(bugprone-unchecked-optional-access)
 		REQUIRE(
 		  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
@@ -1437,12 +1440,19 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		// Z reads DATA.
 		deliverFirstSentPacket(a, z);
+
+		// The SACK takes this long to come back, which is the RTT that A measures.
+		a.AdvanceNowMs(2);
+
 		// A reads SACK.
 		deliverFirstSentPacket(z, a);
 
 		// NOLINTBEGIN(bugprone-unchecked-optional-access)
 		REQUIRE(a.association.MakeMetrics()->peerRwndBytes == initialARwnd);
 		REQUIRE(a.association.MakeMetrics()->unackDataCount == 0);
+		REQUIRE(a.association.MakeMetrics()->srttMs.has_value() == true);
+		// The first RTT measured is the SRTT itself.
+		REQUIRE(a.association.MakeMetrics()->srttMs.value() == 2);
 		// NOLINTEND(bugprone-unchecked-optional-access)
 		REQUIRE(z.listener.ConsumeFirstReceivedMessage().has_value() == true);
 
@@ -1648,6 +1658,107 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		exchangeMessages(a, z);
 
 		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == false);
+	}
+
+	SECTION(
+	  "only triggers total buffered amount low for a stream rejected because others filled the send buffer")
+	{
+		auto sctpOptions = MakeSctpOptions();
+
+		sctpOptions.maxSendBufferSize               = 4000;
+		sctpOptions.totalBufferedAmountLowThreshold = 3000;
+
+		AssociationUnderTest a(sctpOptions);
+		AssociationUnderTest z;
+
+		// Stream 2 fills the send buffer before the association is connected, so
+		// nothing is sent yet.
+		REQUIRE(
+		  sendMessage(a, 2, 53, std::vector<uint8_t>(1000)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		REQUIRE(
+		  sendMessage(a, 2, 53, std::vector<uint8_t>(1000)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		REQUIRE(
+		  sendMessage(a, 2, 53, std::vector<uint8_t>(1000)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		REQUIRE(
+		  sendMessage(a, 2, 53, std::vector<uint8_t>(1000)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		// Stream 1 has nothing queued, but its message is rejected because the
+		// send buffer is full.
+		REQUIRE(
+		  sendMessage(a, 1, 53, std::vector<uint8_t>(10)) ==
+		  RTC::SCTP::Types::SendMessageStatus::ERROR_RESOURCE_EXHAUSTION);
+		REQUIRE(a.association.GetStreamBufferedAmount(1) == 0);
+		REQUIRE(a.listener.CountOnTotalBufferedAmountLowCalls() == 0);
+
+		connectAssociations(a, z);
+		exchangeMessages(a, z);
+
+		REQUIRE(a.association.GetStreamBufferedAmount(2) == 0);
+		REQUIRE(a.listener.CountOnTotalBufferedAmountLowCalls() == 1);
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(2) == true);
+		// The buffered amount of stream 1 never went above its threshold, so the
+		// total buffered amount low event is the only one telling that its
+		// messages can be sent again.
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == false);
+	}
+
+	SECTION("triggers stream buffered amount low for a stream rejected because of its own queue limit")
+	{
+		auto sctpOptions = MakeSctpOptions();
+
+		sctpOptions.maxSendBufferSize                       = 4000;
+		sctpOptions.perStreamSendQueueLimit                 = 1000;
+		sctpOptions.defaultStreamBufferedAmountLowThreshold = 500;
+
+		AssociationUnderTest a(sctpOptions);
+		AssociationUnderTest z;
+
+		// Stream 1 reaches its own queue limit before the association is
+		// connected, so nothing is sent yet.
+		REQUIRE(
+		  sendMessage(a, 1, 53, std::vector<uint8_t>(600)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		REQUIRE(
+		  sendMessage(a, 1, 53, std::vector<uint8_t>(600)) ==
+		  RTC::SCTP::Types::SendMessageStatus::SUCCESS);
+		REQUIRE(
+		  sendMessage(a, 1, 53, std::vector<uint8_t>(600)) ==
+		  RTC::SCTP::Types::SendMessageStatus::ERROR_RESOURCE_EXHAUSTION);
+		// As the threshold is lower than the queue limit, the buffered amount of
+		// a stream whose message is rejected because of that limit is always
+		// above the threshold.
+		REQUIRE(a.association.GetStreamBufferedAmount(1) > 500);
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == false);
+
+		connectAssociations(a, z);
+		exchangeMessages(a, z);
+
+		REQUIRE(a.association.GetStreamBufferedAmount(1) == 0);
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == true);
+		// The total buffered amount never went above its threshold, so the stream
+		// buffered amount low event is the only one telling that the messages of
+		// stream 1 can be sent again.
+		REQUIRE(a.listener.CountOnTotalBufferedAmountLowCalls() == 0);
+	}
+
+	SECTION(
+	  "triggers OnAssociationStreamBufferedAmountLow when raising the threshold to or above the buffered amount")
+	{
+		AssociationUnderTest a;
+
+		// Nothing is sent before the association is connected, so the whole
+		// message stays queued, above the default threshold of zero.
+		sendMessage(a, 1, 53, std::vector<uint8_t>(1000));
+
+		REQUIRE(a.association.GetStreamBufferedAmount(1) == 1000);
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == false);
+
+		a.association.SetStreamBufferedAmountLowThreshold(1, 2000);
+
+		REQUIRE(a.listener.HasOnStreamBufferedAmountLowBeenCalledWithStreamId(1) == true);
 	}
 
 	SECTION("detects the peer implementation")
@@ -1919,6 +2030,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 	SECTION("closes connection after too many lost heartbeats")
 	{
 		AssociationUnderTest a;
+
 		// Disable Z's heartbeats so that it doesn't interfere.
 		auto zSctpOptions = MakeSctpOptions();
 
@@ -1971,6 +2083,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 	SECTION("recovers after a successful heartbeat ack")
 	{
 		AssociationUnderTest a;
+
 		// Disable Z's heartbeats so that it doesn't interfere.
 		auto zSctpOptions = MakeSctpOptions();
 
@@ -2050,13 +2163,13 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(a.association.ResetStreams(streamIds) == RTC::SCTP::Types::ResetStreamsStatus::PERFORMED);
 
-		// Z reads the RE-CONFIG, which triggers OnAssociationInboundStreamsReset and
+		// Z reads the RE-CONFIG, which triggers `OnAssociationInboundStreamsReset()` and
 		// sends a RE-CONFIG response.
 		deliverFirstSentPacket(a, z);
 
 		REQUIRE(z.listener.HasInboundStreamsResetForStreamId(1) == true);
 
-		// A reads the response, which triggers OnAssociationStreamsResetPerformed.
+		// A reads the response, which triggers `OnAssociationStreamsResetPerformed()`.
 		deliverFirstSentPacket(z, a);
 
 		REQUIRE(a.listener.HasStreamsResetPerformedForStreamId(1) == true);
@@ -2072,7 +2185,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		a.association.SetStreamPriority(3, 100);
 
 		// Enqueue messages before connecting, to ensure they aren't sent as soon as
-		// sendMessage() is called.
+		// `sendMessage()` is called.
 		sendMessage(a, 3, 301, std::vector<uint8_t>(10));
 		sendMessage(a, 1, 101, std::vector<uint8_t>(10));
 		sendMessage(a, 2, 201, std::vector<uint8_t>(10));
@@ -2097,7 +2210,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		a.association.SetStreamPriority(3, 100);
 
 		// Enqueue messages before connecting, to ensure they aren't sent as soon as
-		// sendMessage() is called.
+		// `sendMessage()` is called.
 		sendMessage(a, 3, 301, std::vector<uint8_t>(largeSize));
 		sendMessage(a, 1, 101, std::vector<uint8_t>(largeSize));
 		sendMessage(a, 2, 201, std::vector<uint8_t>(largeSize));
@@ -2175,7 +2288,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		exchangeMessages(a, z);
 
 		REQUIRE(
-		  a.listener.HasOnAssociationLifecycleMessageExpiredSentBeenCalledWithLifecycleId(
+		  a.listener.HasOnAssociationLifecycleMessageExpiredBeenCalledWithLifecycleId(
 		    1, /*maybeDelivered*/ false) == true);
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageEndBeenCalledWithLifecycleId(1) == true);
 
@@ -2195,7 +2308,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		// Build a 4-byte chunk and patch its type to an unknown value (0x49), whose
 		// top two bits (01) request the receiver to skip it and report an error.
-		const auto* cookieAckChunk = packet->BuildChunkInPlace<RTC::SCTP::CookieAckChunk>();
+		const auto* const cookieAckChunk = packet->BuildChunkInPlace<RTC::SCTP::CookieAckChunk>();
 
 		cookieAckChunk->Consolidate();
 
@@ -2210,12 +2323,12 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(replyPacket);
 
-		const auto* operationErrorChunk =
+		const auto* const operationErrorChunk =
 		  replyPacket->GetFirstChunkOfType<RTC::SCTP::OperationErrorChunk>();
 
 		REQUIRE(operationErrorChunk);
 
-		const auto* errorCause = operationErrorChunk->GetErrorCauseAt(0);
+		const auto* const errorCause = operationErrorChunk->GetErrorCauseAt(0);
 
 		REQUIRE(errorCause);
 		REQUIRE(errorCause->GetCode() == RTC::SCTP::ErrorCause::ErrorCauseCode::UNRECOGNIZED_CHUNK_TYPE);
@@ -2426,7 +2539,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		// pending SACK, which does not fit, is not bundled with it.
 		a.AdvanceNowMs(a.sctpOptions.t1CookieTimeoutMs);
 
-		auto* t1CookieTimer = a.shared.GetBackoffTimer("sctp-t1-cookie");
+		auto* const t1CookieTimer = a.shared.GetBackoffTimer("sctp-t1-cookie");
 
 		REQUIRE(t1CookieTimer);
 		REQUIRE(t1CookieTimer->EvaluateHasExpired() == true);
@@ -2438,7 +2551,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		// The SACK is still pending, so it is sent once the delayed ack timer
 		// expires.
-		auto* delayedAckTimer = a.shared.GetBackoffTimer("sctp-delayed-ack");
+		auto* const delayedAckTimer = a.shared.GetBackoffTimer("sctp-delayed-ack");
 
 		REQUIRE(delayedAckTimer);
 		REQUIRE(delayedAckTimer->EvaluateHasExpired() == true);
@@ -2458,8 +2571,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		const auto packet = buildPacket(buffer, verificationTag);
 
-		auto* operationErrorChunk = packet->BuildChunkInPlace<RTC::SCTP::OperationErrorChunk>();
-		auto* unrecognizedChunkTypeErrorCause =
+		auto* const operationErrorChunk = packet->BuildChunkInPlace<RTC::SCTP::OperationErrorChunk>();
+		auto* const unrecognizedChunkTypeErrorCause =
 		  operationErrorChunk->BuildErrorCauseInPlace<RTC::SCTP::UnrecognizedChunkTypeErrorCause>();
 
 		const uint8_t unknownChunk[]{ 0x49, 0x00, 0x00, 0x04 };
@@ -2485,8 +2598,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		const auto packet = buildPacket(buffer, verificationTag);
 
-		auto* heartbeatRequestChunk = packet->BuildChunkInPlace<RTC::SCTP::HeartbeatRequestChunk>();
-		auto* heartbeatInfoParameter =
+		auto* const heartbeatRequestChunk = packet->BuildChunkInPlace<RTC::SCTP::HeartbeatRequestChunk>();
+		auto* const heartbeatInfoParameter =
 		  heartbeatRequestChunk->BuildParameterInPlace<RTC::SCTP::HeartbeatInfoParameter>();
 
 		const uint8_t info[]{ 1, 2, 3, 4 };
@@ -2503,11 +2616,12 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(replyPacket);
 
-		const auto* heartbeatAckChunk = replyPacket->GetFirstChunkOfType<RTC::SCTP::HeartbeatAckChunk>();
+		const auto* const heartbeatAckChunk =
+		  replyPacket->GetFirstChunkOfType<RTC::SCTP::HeartbeatAckChunk>();
 
 		REQUIRE(heartbeatAckChunk);
 
-		const auto* replyInfoParameter =
+		const auto* const replyInfoParameter =
 		  heartbeatAckChunk->GetFirstParameterOfType<RTC::SCTP::HeartbeatInfoParameter>();
 
 		REQUIRE(replyInfoParameter);
@@ -2530,10 +2644,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		connectAssociations(a, z);
 
-		RTC::SCTP::SendMessageOptions sendMessageOptions;
-
-		sendMessageOptions.maxRetransmissions = 0;
-
+		const RTC::SCTP::SendMessageOptions sendMessageOptions{ .maxRetransmissions = 0 };
 		const std::vector<uint8_t> payload(a.sctpOptions.mtu - 100);
 
 		sendMessage(a, 1, 51, payload, sendMessageOptions);
@@ -2548,7 +2659,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		deliverFirstSentPacket(a, z);
 
 		// Let everything settle: the missing chunk will be nacked, and only after
-		// the t3-rtx timer expires will it be marked for retransmission and then,
+		// the T3-RTX timer expires will it be marked for retransmission and then,
 		// since it has no retransmissions left, abandoned (triggering a FORWARD-TSN).
 		// We exchange packets and advance timers (delayed ack and RTO) until there's
 		// nothing more to do, instead of asserting the exact intermediate sequence.
@@ -2560,7 +2671,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		advanceNowMs(a, z, a.sctpOptions.delayedAckMaxTimeoutMs);
 		exchangeMessages(a, z);
 
-		// The first and third messages are delivered; the second one is abandoned.
+		// The first and third messages are delivered, the second one is abandoned.
 		REQUIRE(getReceivedMessagePpids(z) == std::vector<uint32_t>{ 51, 53 });
 	}
 
@@ -2603,7 +2714,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageDeliveredBeenCalledWithLifecycleId(1) == true);
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageEndBeenCalledWithLifecycleId(1) == true);
 		REQUIRE(
-		  a.listener.HasOnAssociationLifecycleMessageExpiredSentBeenCalledWithLifecycleId(
+		  a.listener.HasOnAssociationLifecycleMessageExpiredBeenCalledWithLifecycleId(
 		    2, /*maybeDelivered*/ true) == true);
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageEndBeenCalledWithLifecycleId(2) == true);
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageDeliveredBeenCalledWithLifecycleId(3) == true);
@@ -2637,7 +2748,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		exchangeMessages(a, z);
 
 		REQUIRE(
-		  a.listener.HasOnAssociationLifecycleMessageExpiredSentBeenCalledWithLifecycleId(
+		  a.listener.HasOnAssociationLifecycleMessageExpiredBeenCalledWithLifecycleId(
 		    1, /*maybeDelivered*/ false) == true);
 		REQUIRE(a.listener.HasOnAssociationLifecycleMessageEndBeenCalledWithLifecycleId(1) == true);
 
@@ -2662,7 +2773,8 @@ SCENARIO("SCTP Association", "[sctp][association]")
 	{
 		// Forge a plain (unauthenticated) State Cookie with attacker-chosen values,
 		// as in the published PoC. It passes the magic checks but carries no MAC.
-		const uint32_t forgedTag = 0xDEADBEEF;
+		constexpr uint32_t ForgedTag{ 0xDEADBEEF };
+
 		const RTC::SCTP::Capabilities remoteCapabilities;
 
 		std::vector<uint8_t> cookieBuffer(RTC::SCTP::StateCookie::StateCookieLength);
@@ -2670,7 +2782,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		RTC::SCTP::StateCookie::Write(
 		  cookieBuffer.data(),
 		  cookieBuffer.size(),
-		  /*localVerificationTag*/ forgedTag,
+		  /*localVerificationTag*/ ForgedTag,
 		  /*remoteVerificationTag*/ 0xCAFEBABE,
 		  /*localInitialTsn*/ 1000,
 		  /*remoteInitialTsn*/ 2000,
@@ -2678,13 +2790,14 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  /*tieTag*/ 0,
 		  remoteCapabilities);
 
-		// Builds a COOKIE-ECHO packet carrying the forged cookie. `buffers` must
-		// outlive the returned packet.
+		// Builds a COOKIE-ECHO packet carrying the forged cookie. `packetBuffer`
+		// must outlive the returned packet.
 		const auto buildForgedCookieEcho =
 		  [&](std::vector<uint8_t>& packetBuffer) -> std::unique_ptr<RTC::SCTP::Packet>
 		{
-			auto packet           = buildPacket(packetBuffer, forgedTag);
-			auto* cookieEchoChunk = packet->BuildChunkInPlace<RTC::SCTP::CookieEchoChunk>();
+			auto packet = buildPacket(packetBuffer, ForgedTag);
+
+			auto* const cookieEchoChunk = packet->BuildChunkInPlace<RTC::SCTP::CookieEchoChunk>();
 
 			cookieEchoChunk->SetCookie(cookieBuffer.data(), cookieBuffer.size());
 			cookieEchoChunk->Consolidate();
@@ -2751,6 +2864,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		deliverFirstSentPacket(a, z);
 
 		REQUIRE(z.association.GetAssociationState() != RTC::SCTP::Types::AssociationState::CONNECTED);
+
 		// Z responds with an ERROR chunk (carrying a Stale Cookie error cause).
 		const auto errorBuffer = z.listener.ConsumeFirstSentPacket();
 
@@ -2758,7 +2872,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  packetHasSingleChunkOfType(RTC::SCTP::Chunk::ChunkType::OPERATION_ERROR, errorBuffer) == true);
 
 		const auto errorPacket = parsePacket(errorBuffer);
-		const auto* operationErrorChunk =
+		const auto* const operationErrorChunk =
 		  errorPacket->GetFirstChunkOfType<RTC::SCTP::OperationErrorChunk>();
 
 		REQUIRE(operationErrorChunk->GetErrorCausesCount() >= 1);
@@ -2766,7 +2880,7 @@ SCENARIO("SCTP Association", "[sctp][association]")
 		  operationErrorChunk->GetErrorCauseAt(0)->GetCode() ==
 		  RTC::SCTP::ErrorCause::ErrorCauseCode::STALE_COOKIE);
 
-		const auto* staleCookieErrorCause =
+		const auto* const staleCookieErrorCause =
 		  static_cast<const RTC::SCTP::StaleCookieErrorCause*>(operationErrorChunk->GetErrorCauseAt(0));
 
 		REQUIRE(staleCookieErrorCause->GetMeasureOfStaleness() > 0);
@@ -2796,12 +2910,58 @@ SCENARIO("SCTP Association", "[sctp][association]")
 
 		REQUIRE(getReceivedMessagePpids(a).empty());
 
-		// Z retransmits the too large message once its T3-rtx timer expires, so A
+		// Z retransmits the too large message once its T3-RTX timer expires, so A
 		// completes both messages while processing that packet.
 		exchangeMessagesAndAdvanceTime(a, z);
 
 		// The too large message is dropped, but the next one must be delivered.
 		REQUIRE(getReceivedMessagePpids(a) == std::vector<uint32_t>{ 52 });
+	}
+
+	SECTION(
+	  "delivers a received message as large as the max receive message size plus the message overhead")
+	{
+		auto sctpOptions = MakeSctpOptions();
+
+		sctpOptions.maxReceiveMessageSize = 100;
+		sctpOptions.maxMessageOverhead    = 10;
+
+		AssociationUnderTest a(sctpOptions);
+		AssociationUnderTest z;
+
+		connectAssociations(a, z);
+
+		// Each message is sent in its own packet.
+		sendMessage(z, /*streamId*/ 1, /*ppid*/ 51, std::vector<uint8_t>(110));
+		sendMessage(z, /*streamId*/ 1, /*ppid*/ 52, std::vector<uint8_t>(111));
+
+		exchangeMessages(a, z);
+
+		// Only the message that exceeds both values together is dropped.
+		REQUIRE(getReceivedMessagePpids(a) == std::vector<uint32_t>{ 51 });
+	}
+
+	SECTION("raises the max receiver window buffer size to fit the largest message")
+	{
+		auto sctpOptions = MakeSctpOptions();
+
+		sctpOptions.maxReceiveMessageSize = 100000;
+		sctpOptions.maxMessageOverhead    = 1000;
+		// Too small to hold a message of 101000 bytes.
+		sctpOptions.maxReceiverWindowBufferSize = 65536;
+
+		AssociationUnderTest a;
+		AssociationUnderTest z(sctpOptions);
+
+		connectAssociations(a, z);
+
+		// `peerRwndBytes` is the receiver window that Z announces, which is the high
+		// watermark of its reassembly queue while that queue is empty. The largest
+		// message that Z can receive must fit below it.
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+		REQUIRE(
+		  a.association.MakeMetrics()->peerRwndBytes >
+		  sctpOptions.maxReceiveMessageSize + sctpOptions.maxMessageOverhead);
 	}
 
 	SECTION("COOKIE-ECHO matching both tags while shutting down doesn't establish the association")

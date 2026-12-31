@@ -3,33 +3,12 @@
 
 #include "RTC/RtcLogger/RtpPacket.hpp"
 #include "Logger.hpp"
-#include <sstream> // std::stringstream
 
 namespace RTC
 {
 	namespace RtcLogger
 	{
-		// clang-format off
-		// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-		const ankerl::unordered_dense::map<RtpPacket::DiscardReason, std::string> RtpPacket::DiscardReason2String = {
-			{ RtpPacket::DiscardReason::NONE,                                    "None"                               },
-			{ RtpPacket::DiscardReason::PRODUCER_NOT_FOUND,                      "ProducerNotFound"                   },
-			{ RtpPacket::DiscardReason::RECV_RTP_STREAM_NOT_FOUND,               "RecvRtpStreamNotFound"              },
-			{ RtpPacket::DiscardReason::RECV_RTP_STREAM_DISCARDED,               "RecvRtpStreamDiscarded"             },
-			{ RtpPacket::DiscardReason::RECV_RTP_RTX_STREAM_DISCARDED,           "RecvRtpRtxStreamDiscarded"          },
-			{ RtpPacket::DiscardReason::CONSUMER_INACTIVE,                       "ConsumerInactive"                   },
-			{ RtpPacket::DiscardReason::INVALID_TARGET_LAYER,                    "InvalidTargetLayer"                 },
-			{ RtpPacket::DiscardReason::UNSUPPORTED_PAYLOAD_TYPE,                "UnsupportedPayloadType"             },
-			{ RtpPacket::DiscardReason::NOT_A_KEYFRAME,                          "NotAKeyframe"                       },
-			{ RtpPacket::DiscardReason::EMPTY_PAYLOAD,                           "EmptyPayload"                       },
-			{ RtpPacket::DiscardReason::SPATIAL_LAYER_MISMATCH,                  "SpatialLayerMismatch"               },
-			{ RtpPacket::DiscardReason::PACKET_PREVIOUS_TO_SPATIAL_LAYER_SWITCH, "PacketPreviousToSpatialLayerSwitch" },
-			{ RtpPacket::DiscardReason::DROPPED_BY_CODEC,                        "DroppedByCodec"                     },
-			{ RtpPacket::DiscardReason::TOO_HIGH_TIMESTAMP_EXTRA_NEEDED,         "TooHighTimestampExtraNeeded"        },
-			{ RtpPacket::DiscardReason::ALREADY_DROPPED_SEQ_NUMBER,              "AlreadyDroppedSeqNumber"            },
-			{ RtpPacket::DiscardReason::SEND_RTP_STREAM_DISCARDED,               "SendRtpStreamDiscarded"             }
-		};
-		// clang-format on
+		/* Instance methods. */
 
 		void RtpPacket::Sent()
 		{
@@ -56,42 +35,57 @@ namespace RTC
 		{
 			MS_TRACE();
 
-			std::stringstream ss;
+			std::string jsonStr;
 
-			ss << "{";
-			ss << "\"timeMs\": " << this->timeMs;
+			jsonStr += "{\"timeMs\": ";
+			jsonStr += std::to_string(this->timeMs);
 
 			if (!this->recvTransportId.empty())
 			{
-				ss << R"(, "recvTransportId": ")" << this->recvTransportId << "\"";
+				jsonStr += R"(, "recvTransportId": ")";
+				jsonStr += this->recvTransportId;
+				jsonStr += '"';
 			}
 			if (!this->sendTransportId.empty())
 			{
-				ss << R"(, "sendTransportId": ")" << this->sendTransportId << "\"";
+				jsonStr += R"(, "sendTransportId": ")";
+				jsonStr += this->sendTransportId;
+				jsonStr += '"';
 			}
 			if (!this->routerId.empty())
 			{
-				ss << R"(, "routerId": ")" << this->routerId << "\"";
+				jsonStr += R"(, "routerId": ")";
+				jsonStr += this->routerId;
+				jsonStr += '"';
 			}
 			if (!this->producerId.empty())
 			{
-				ss << R"(, "producerId": ")" << this->producerId << "\"";
+				jsonStr += R"(, "producerId": ")";
+				jsonStr += this->producerId;
+				jsonStr += '"';
 			}
 			if (!this->consumerId.empty())
 			{
-				ss << R"(, "consumerId": ")" << this->consumerId << "\"";
+				jsonStr += R"(, "consumerId": ")";
+				jsonStr += this->consumerId;
+				jsonStr += '"';
 			}
 
-			ss << ", \"recvRtpTimestamp\": " << this->recvRtpTimestamp;
-			ss << ", \"sendRtpTimestamp\": " << this->sendRtpTimestamp;
-			ss << ", \"recvSeqNumber\": " << this->recvSeqNumber;
-			ss << ", \"sendSeqNumber\": " << this->sendSeqNumber;
-			ss << ", \"discarded\": " << (this->discarded ? "true" : "false");
-			ss << R"(, "discardReason": ")" << RtpPacket::DiscardReason2String.at(this->discardReason)
-			   << "\"";
-			ss << "}";
+			jsonStr += ", \"recvRtpTimestamp\": ";
+			jsonStr += std::to_string(this->recvRtpTimestamp);
+			jsonStr += ", \"sendRtpTimestamp\": ";
+			jsonStr += std::to_string(this->sendRtpTimestamp);
+			jsonStr += ", \"recvSeqNumber\": ";
+			jsonStr += std::to_string(this->recvSeqNumber);
+			jsonStr += ", \"sendSeqNumber\": ";
+			jsonStr += std::to_string(this->sendSeqNumber);
+			jsonStr += ", \"discarded\": ";
+			jsonStr += this->discarded ? "true" : "false";
+			jsonStr += R"(, "discardReason": ")";
+			jsonStr += RtpPacket::DiscardReasonToString(this->discardReason);
+			jsonStr += "\"}";
 
-			MS_DUMP_CLEAN(0, "%s", ss.str().c_str());
+			MS_DUMP_CLEAN(0, "%s", jsonStr.c_str());
 		}
 
 		void RtpPacket::Clear()

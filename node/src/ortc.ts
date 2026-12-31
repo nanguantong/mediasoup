@@ -1,23 +1,22 @@
 import * as h264 from 'h264-profile-level-id';
-import { supportedRtpCapabilities } from './supportedRtpCapabilities';
-import { parseScalabilityMode } from './scalabilityModesUtils';
 import type {
-	RtpCapabilities,
-	RouterRtpCapabilities,
 	MediaKind,
-	RtpCodecCapability,
-	RouterRtpCodecCapability,
-	RtpHeaderExtension,
-	RtpParameters,
-	RtpCodecParameters,
 	RtcpFeedback,
+	RtpCodecParameters,
 	RtpEncodingParameters,
 	RtpHeaderExtensionParameters,
 	RtcpParameters,
-} from './rtpParametersTypes';
-import type { SctpStreamParameters } from './sctpParametersTypes';
-import * as utils from './utils';
+	RtpParameters,
+	RtpCodecCapability,
+	RouterRtpCodecCapability,
+	RtpHeaderExtension,
+	RtpCapabilities,
+	RouterRtpCapabilities,
+} from './rtpTypes';
+import { supportedRtpCapabilities } from './supportedRtpCapabilities';
+import type { SctpStreamParameters } from './sctpTypes';
 import { UnsupportedError } from './errors';
+import * as utils from './utils';
 
 export type RtpCodecsEncodingsMapping = {
 	codecs: {
@@ -399,7 +398,7 @@ export function getProducerRtpParametersMapping(
 	}
 
 	// Generate encodings mapping.
-	let mappedSsrc = utils.generateRandomNumber();
+	let mappedSsrc = utils.generateSsrc();
 
 	for (const encoding of params.encodings!) {
 		const mappedEncoding = {
@@ -585,20 +584,22 @@ export function canConsume(
 /**
  * Generate RTP parameters for a specific Consumer.
  *
- * It reduces encodings to just one and takes into account given RTP
- * capabilities to reduce codecs, codecs' RTCP feedback and header extensions,
- * and also enables or disables RTX.
+ * It reduces encodings to just one unless `pipe` is set, takes into account
+ * given RTP capabilities to reduce codecs, codecs' RTCP feedback and header
+ * extensions, and also enables or disables MID, RTX and BWE.
  */
 export function getConsumerRtpParameters({
 	consumableRtpParameters,
 	remoteRtpCapabilities,
 	pipe,
+	enableMid,
 	enableRtx,
 	enableBwe,
 }: {
 	consumableRtpParameters: RtpParameters;
 	remoteRtpCapabilities: RtpCapabilities;
 	pipe: boolean;
+	enableMid: boolean;
 	enableRtx: boolean;
 	enableBwe: boolean;
 }): RtpParameters {
@@ -674,6 +675,13 @@ export function getConsumerRtpParameters({
 			)
 		);
 
+	// A Consumer without MID must not announce the MID header extension.
+	if (!enableMid) {
+		consumerParams.headerExtensions = consumerParams.headerExtensions.filter(
+			ext => ext.uri !== 'urn:ietf:params:rtp-hdrext:sdes:mid'
+		);
+	}
+
 	// A transport that doesn't run bandwidth estimation must not negotiate it.
 	// Dropping its header extensions is enough, since the RTCP feedback below is
 	// reduced out of them.
@@ -721,7 +729,7 @@ export function getConsumerRtpParameters({
 
 	if (!pipe) {
 		const consumerEncoding: RtpEncodingParameters = {
-			ssrc: utils.generateRandomNumber(),
+			ssrc: utils.generateSsrc(),
 		};
 
 		if (rtxSupported) {
@@ -740,7 +748,7 @@ export function getConsumerRtpParameters({
 
 		// If there is simulast, mangle spatial layers in scalabilityMode.
 		if (consumableRtpParameters.encodings!.length > 1) {
-			const { temporalLayers } = parseScalabilityMode(scalabilityMode);
+			const { temporalLayers } = utils.parseScalabilityMode(scalabilityMode);
 
 			scalabilityMode = `L${
 				consumableRtpParameters.encodings!.length
@@ -772,8 +780,8 @@ export function getConsumerRtpParameters({
 			utils.clone<RtpEncodingParameters[] | undefined>(
 				consumableRtpParameters.encodings
 			) ?? [];
-		const baseSsrc = utils.generateRandomNumber();
-		const baseRtxSsrc = utils.generateRandomNumber();
+		const baseSsrc = utils.generateSsrc();
+		const baseRtxSsrc = utils.generateSsrc();
 
 		for (let i = 0; i < consumableEncodings.length; ++i) {
 			const encoding = consumableEncodings[i]!;
@@ -851,8 +859,8 @@ export function getPipeConsumerRtpParameters({
 		utils.clone<RtpEncodingParameters[] | undefined>(
 			consumableRtpParameters.encodings
 		) ?? [];
-	const baseSsrc = utils.generateRandomNumber();
-	const baseRtxSsrc = utils.generateRandomNumber();
+	const baseSsrc = utils.generateSsrc();
+	const baseRtxSsrc = utils.generateSsrc();
 
 	for (let i = 0; i < consumableEncodings.length; ++i) {
 		const encoding = consumableEncodings[i]!;
@@ -1056,9 +1064,12 @@ function validateAndNormalizeRtpCodecCapability(
 			value = '';
 		}
 
-		if (typeof value !== 'string' && typeof value !== 'number') {
+		if (
+			(typeof value !== 'string' && typeof value !== 'number') ||
+			(Number.isInteger(value) && !utils.isSafeInt32(value))
+		) {
 			throw new TypeError(
-				`invalid codec parameter [key:${key}s, value:${value}]`
+				`invalid codec parameter [key:${key}, value:${value}]`
 			);
 		}
 
@@ -1199,9 +1210,12 @@ function validateAndNormalizeRtpCodecParameters(
 			value = '';
 		}
 
-		if (typeof value !== 'string' && typeof value !== 'number') {
+		if (
+			(typeof value !== 'string' && typeof value !== 'number') ||
+			(Number.isInteger(value) && !utils.isSafeInt32(value))
+		) {
 			throw new TypeError(
-				`invalid codec parameter [key:${key}s, value:${value}]`
+				`invalid codec parameter [key:${key}, value:${value}]`
 			);
 		}
 
@@ -1264,7 +1278,10 @@ function validateAndNormalizeRtpHeaderExtensionParameters(
 			value = '';
 		}
 
-		if (typeof value !== 'string' && typeof value !== 'number') {
+		if (
+			(typeof value !== 'string' && typeof value !== 'number') ||
+			(Number.isInteger(value) && !utils.isSafeInt32(value))
+		) {
 			throw new TypeError('invalid header extension parameter');
 		}
 	}
@@ -1318,7 +1335,7 @@ function validateAndNormalizeRtpEncodingParameters(
 	// maxBitrate is optional.
 	if (
 		encoding.maxBitrate !== undefined &&
-		!utils.isUnsignedSafeInteger(encoding.maxBitrate)
+		!utils.isSafeUnsignedInteger(encoding.maxBitrate)
 	) {
 		throw new TypeError('invalid encoding.maxBitrate');
 	}

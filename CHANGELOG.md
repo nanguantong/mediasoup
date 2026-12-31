@@ -2,11 +2,41 @@
 
 ### NEXT
 
+### 3.40.0
+
+- `SctpParameters`: Remove deprecated `OS`, `MIS` and `maxMessageSize` fields ([PR #2102](https://github.com/versatica/mediasoup/pull/2102)).
+- SCTP: Fix DataConsumer never getting 'bufferedamountlow' after 'sctpsendbufferfull' ([PR #2103](https://github.com/versatica/mediasoup/pull/2103)).
+- `WebRtcServer` and `WebRtcTransport`: Close TCP connections that do not become an ICE tuple within 10 seconds ([PR #2106](https://github.com/versatica/mediasoup/pull/2106)).
+- BWE: Include the SRTP auth tag in the per-packet overhead ([PR #2108](https://github.com/versatica/mediasoup/pull/2108)).
+- `WebRtcTransport`: Force the selected ICE tuple only on authenticated packets ([PR #2109](https://github.com/versatica/mediasoup/pull/2109)).
+- Worker: Changes and fixes for future new stats ([PR #2110](https://github.com/versatica/mediasoup/pull/2110)).
+- `TransportListenInfo`: Add `tcpValidationTimeoutMs` (default 10000): Time given to an accepted TCP connection to become an ICE tuple before it is closed, 0 disables it, ignored in UDP listen infos ([PR #2113](https://github.com/versatica/mediasoup/pull/2113)).
+- Fix MID extension usage when consuming with `pipe: true` ([PR #2115](https://github.com/versatica/mediasoup/pull/2115)).
+- Worker: Fix, consider subchannel overhead in pipe transports ([PR #2112](https://github.com/versatica/mediasoup/pull/2112)).
+- Huge types refactor ([PR #2120](https://github.com/versatica/mediasoup/pull/2120)).
+  - **Breaking change:** New W3C-like stats: `getStats()` returns typed stats objects (`TransportStats`, `TupleStats`, `CertificateStats`, `SctpTransportStats`, `CodecStats`, `InboundRtpStats`, `OutboundRtpStats`, `RemoteInboundRtpStats`, `RemoteOutboundRtpStats`, `DataProducerStats`, `DataConsumerStats`) and the old `XxxStat` types are removed.
+  - **Breaking change:** Remove `rtcpMux` option from `router.createPlainTransport()`. RTCP goes in its own port if and only if `rtcpListenInfo` is given.
+  - **Breaking change:** Remove deprecated `listenIp`/`listenIps` and `port` from `router.createWebRtcTransport()`, `router.createPlainTransport()` and `router.createPipeTransport()`, `TransportListenIp` type and deprecated `announcedIp` from `TransportListenInfo`.
+  - **Breaking change:** Remove deprecated `localIp` from `TransportTuple`. Use `localAddress` instead.
+- Fix RTP stream score computation ([PR #2123](https://github.com/versatica/mediasoup/pull/2123)).
+
+### 3.34.1
+
+- `RetransmissionBuffer`: Keep RTP retransmission buffer items for at least 1 second and store them by value ([PR #2097](https://github.com/versatica/mediasoup/pull/2097)).
+
+### 3.34.0
+
+- `DtlsTransport`: Replace DTLS BIO debugging callback with proper `BIO_s_dgram_mem()` ([PR #2093](https://github.com/versatica/mediasoup/pull/2093)).
+- Worker: Fix VP8 and H264 temporal layer filtering, which cut frames in half on a layer change and let H264 enter a layer whose references were dropped ([PR #2095](https://github.com/versatica/mediasoup/pull/2095)).
+- BWE: Handle probation and RTX RTCP report blocks ([PR #2096](https://github.com/versatica/mediasoup/pull/2096)).
+
+### 3.33.0
+
 - Worker: Complete Dependency Descriptor implementation ([PR #2015](https://github.com/versatica/mediasoup/pull/2015)).
 - Worker: Don’t take a template dependency structure older than the one in use ([PR #2047](https://github.com/versatica/mediasoup/pull/2047)).
 - New RTCP stack ([task #2049](https://github.com/versatica/mediasoup/issues/2049)).
 - Worker: Rewrite the Dependency Descriptor frame numbers across stream switches ([PR #2048](https://github.com/versatica/mediasoup/pull/2048)).
-- Modernize C++ code ([PR #2060](https://github.com/versatica/mediasoup/pull/2060), [PR #2063](https://github.com/versatica/mediasoup/pull/2063), [PR #2064](https://github.com/versatica/mediasoup/pull/2064)):
+- Modernize C++ code ([PR #2060](https://github.com/versatica/mediasoup/pull/2060), [PR #2063](https://github.com/versatica/mediasoup/pull/2063), [PR #2064](https://github.com/versatica/mediasoup/pull/2064), [PR #2078](https://github.com/versatica/mediasoup/pull/2078), [PR #2080](https://github.com/versatica/mediasoup/pull/2080), [PR #2082](https://github.com/versatica/mediasoup/pull/2082), [PR #2083](https://github.com/versatica/mediasoup/pull/2083), [PR #2084](https://github.com/versatica/mediasoup/pull/2084), [PR #2088](https://github.com/versatica/mediasoup/pull/2088)):
   - Use `unique_ptr` instead of holding raw pointers.
   - `WebRtcTransport` and `WebRtcServer`: Use `announcedAddress` (it was missing).
   - Fix crash in `Producer.cpp`: An RTP packet with SSRC 0 matched encodings without `ssrc` (0 means "no SSRC") and hit an `MS_ASSERT` in `CreateRtpStream()`.
@@ -38,11 +68,31 @@
   - SCTP: Fix "connecting" SCTP state being notified twice when the association is opened by mediasoup.
   - SCTP: Fix OUTGOING-SSN-RESET-REQUEST and INCOMING-SSN-RESET-REQUEST parameters with odd length being accepted.
   - SCTP: Performance: Run expensive internal consistency checks only in test builds, since they walk every outstanding chunk, stream and queued message on each send and SACK.
+  - Fix `Consumer`: When the first packet after a re-sync (transport reconnection or resume) was dropped by the codec, or by the old-packet filter in `SimulcastProducerStreamManager`, the RTP sequence number sync was lost, so the next forwarded packet produced a gap in the outgoing sequence numbers. Regression introduced in PR #1731.
+  - Fix `RateCalculator`: When the item holding the sample that starts the measured period expired before the period reached the window size, its count was subtracted again from a total that no longer included it, so the subtraction wrapped around and no rate was reported. Test included.
+  - Fix `Consumer`: Packets of a key frame buffered while waiting for its first packet were lost if their sequence numbers wrapped around after it. Test included.
+  - Fix `DtlsTransport`: Sending SCTP data reported success when `SSL_write()` failed.
+  - Fix `DtlsTransport` and `WebRtcTransport`: Handle a remote peer that breaks the DTLS session when the handshake completes:
+    - A fatal or malformed DTLS alert sent in the same datagram as the last handshake message crashed the worker (failed assertion) if SCTP was enabled.
+    - Without SCTP, the transport reported DTLS as connected on a session that had already failed.
+  - Fix `AudioLevelObserver`: The sum of audio levels overflowed with many packets per interval (e.g. 5 ms Opus), reporting wrong volumes, and the average was truncated instead of rounded.
+  - Fix `Producer`: No key frame was requested for a new RTP stream whose first packet was discarded, so a Consumer could stay without video until the sender sent a key frame on its own.
 - Worker: `SeqManager` fixes ([PR #2068](https://github.com/versatica/mediasoup/pull/2068)):
   - `maxForwarded` was not updated when the forwarded input was lower than a dropped one, so a later drop lower than it was accounted and the next outputs repeated or went back, credits to @mstyura.
   - `Sync()` did not reset `maxForwarded`, so a drop lower than the sync point was accounted (repeating an already emitted output) while an out of order drop above it was not (leaving an unnecessary gap).
 - Consumer: Drop RTP packet if `SeqManager.Input()` returns `false` ([PR #2068](https://github.com/versatica/mediasoup/pull/2068)).
 - BWE: Fix Transport-CC feedback reporting missing RTP packets twice ([PR #2073](https://github.com/versatica/mediasoup/pull/2073)).
+- Worker: Codec fixes ([PR #2062](https://github.com/versatica/mediasoup/pull/2062)).
+  - DD: Fix undefined behaviour on network input in the Dependency Descriptor.
+  - VP8, VP9: Fix 7 bits pictureIds being taken for 15 bits ones.
+  - AV1: Parse aggregation header to detect a keyframe.
+  - DD: Validate the template dependency structure limits.
+  - Codecs: FrameIdList, consider frameId wraps.
+  - RTP: Drop the packet if its payload cannot be shifted.
+- Update OpenSSL meson wrap to 3.5.9-2 ([PR #2077](https://github.com/versatica/mediasoup/pull/2077)).
+- Worker: Enable Dependency Descriptor for VP8 ([PR #2079](https://github.com/versatica/mediasoup/pull/2079)).
+- Worker: Enable simulcast for VP9 and AV1 ([PR #2081](https://github.com/versatica/mediasoup/pull/2081)).
+- Worker: Handle received RTCP BYE ([PR #2090](https://github.com/versatica/mediasoup/pull/2090)).
 
 ### 3.32.2
 

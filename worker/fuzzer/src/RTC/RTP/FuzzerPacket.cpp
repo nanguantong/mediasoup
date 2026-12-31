@@ -1,7 +1,6 @@
 #include "fuzzer/include/RTC/RTP/FuzzerPacket.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "Utils.hpp"
 #include <string>
 #include <vector>
@@ -71,15 +70,15 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	packet->HasOneByteExtensions();
 	packet->HasTwoByteExtensions();
 
-	const RTC::RTP::ExtensionMapping extensionMapping{ .mid               = 5,
-	                                                   .rid               = 6,
-	                                                   .rrid              = 7,
-	                                                   .absSendTime       = 3,
-	                                                   .transportWideCc01 = 4,
-	                                                   .ssrcAudioLevel    = 1,
-	                                                   .videoOrientation  = 2,
-	                                                   .absCaptureTime    = 9,
-	                                                   .playoutDelay      = 8 };
+	const RTC::RTP::Types::ExtensionMapping extensionMapping{ .mid               = 5,
+	                                                          .rid               = 6,
+	                                                          .rrid              = 7,
+	                                                          .absSendTime       = 3,
+	                                                          .transportWideCc01 = 4,
+	                                                          .ssrcAudioLevel    = 1,
+	                                                          .videoOrientation  = 2,
+	                                                          .absCaptureTime    = 9,
+	                                                          .playoutDelay      = 8 };
 
 	packet->SetExtensionMapping(extensionMapping);
 
@@ -134,22 +133,22 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	packet->HasExtension(14);
 	packet->HasExtension(15);
 
-	uint8_t value1[] = { 0x01, 0x02, 0x03, 0x04 };
+	const uint8_t value1[] = { 0x01, 0x02, 0x03, 0x04 };
 
 	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::MID, // type
-	  1,                                     // id
-	  4,                                     // len
-	  value1                                 // value
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::MID, // type
+	  1,                                               // id
+	  4,                                               // len
+	  value1                                           // value
 	);
 
-	uint8_t value2[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11 };
+	const uint8_t value2[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11 };
 
 	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::RTP_STREAM_ID, // type
-	  2,                                               // id
-	  11,                                              // len
-	  value2                                           // value
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::RTP_STREAM_ID, // type
+	  2,                                                         // id
+	  11,                                                        // len
+	  value2                                                     // value
 	);
 
 	static_cast<void>(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::OneByte, extensions));
@@ -162,35 +161,35 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	static_cast<void>(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::OneByte, extensions));
 	static_cast<void>(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::Auto, extensions));
 
-	uint8_t value3[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,
-	                     0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18 };
+	const uint8_t value3[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,
+	                           0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18 };
 
 	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::MID, // type
-	  14,                                    // id
-	  24,                                    // len
-	  value3                                 // value
-	);
-
-	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::RTP_STREAM_ID, // type
-	  15,                                              // id
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::MID, // type
+	  14,                                              // id
 	  24,                                              // len
 	  value3                                           // value
 	);
 
 	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::REPAIRED_RTP_STREAM_ID, // type
-	  22,                                                       // id
-	  24,                                                       // len
-	  value3                                                    // value
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::RTP_STREAM_ID, // type
+	  15,                                                        // id
+	  24,                                                        // len
+	  value3                                                     // value
 	);
 
 	extensions.emplace_back(
-	  RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR, // type
-	  100,                                                     // id
-	  24,                                                      // len
-	  value3                                                   // value
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::REPAIRED_RTP_STREAM_ID, // type
+	  22,                                                                 // id
+	  24,                                                                 // len
+	  value3                                                              // value
+	);
+
+	extensions.emplace_back(
+	  RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR, // type
+	  100,                                                               // id
+	  24,                                                                // len
+	  value3                                                             // value
 	);
 
 	// NOTE: Cannot use One-Byte extensions because we are using big ids and
@@ -238,7 +237,7 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	packet->IsPaddedTo4Bytes();
 
 	// clang-format off
-	uint8_t payload[] =
+	const uint8_t payload[] =
 	{
 		0x11, 0x22, 0x33, 0x44,
 		0x55, 0x66, 0x77, 0x88,
@@ -250,10 +249,10 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	packet->RtxEncode(1, 2, 3);
 	packet->RtxDecode(4, 5);
 	packet->PadTo4Bytes();
-	packet->ShiftPayload(4, 2);
-	packet->ShiftPayload(4, -2);
-	packet->ShiftPayload(3, 4);
-	packet->ShiftPayload(3, -4);
+	static_cast<void>(packet->ShiftPayload(4, 2));
+	static_cast<void>(packet->ShiftPayload(4, -2));
+	static_cast<void>(packet->ShiftPayload(3, 4));
+	static_cast<void>(packet->ShiftPayload(3, -4));
 
 	// These cannot be tested this way.
 	// packet->SetPayloadDescriptorHandler();
@@ -274,7 +273,7 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 	packet->RemovePayload();
 
 	// Regression test for GHSA-jhm4-v227-4375 (CWE-787 OOB write in
-	// UpdateDependencyDescriptor()). Build a fresh packet with a tightly-sized
+	// `UpdateDependencyDescriptor()`). Build a fresh packet with a tightly-sized
 	// DEPENDENCY_DESCRIPTOR value and attempt to update it with the raw fuzzer
 	// input as the new descriptor bytes. When the new length exceeds the original
 	// the fixed code must return false without writing out of bounds; when it
@@ -300,8 +299,8 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 		// clang-format off
 		const std::vector<RTC::RTP::Packet::Extension> extensions {
 			{
-				RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR,
-				static_cast<uint8_t>(RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR),
+				RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR,
+				static_cast<uint8_t>(RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR),
 				extenLen,
 				extenValue
 			}
@@ -310,7 +309,7 @@ void FuzzerRtcRtpPacket::Fuzz(const uint8_t* data, size_t len)
 
 		static_cast<void>(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::OneByte, extensions));
 
-		// Call UpdateDependencyDescriptor() with the full fuzzer input as
+		// Call `UpdateDependencyDescriptor()` with the full fuzzer input as
 		// the replacement bytes. This covers:
 		//   len > slotLen  -> no OOB write (was the bug).
 		//   len <= slotLen -> in-place update.

@@ -23,11 +23,11 @@ namespace RTC
 					return nullptr;
 				}
 
-				std::unique_ptr<PayloadDescriptor> payloadDescriptor(new PayloadDescriptor());
-
 				const uint8_t byte = data[0];
 
-				payloadDescriptor->stereo = (byte >> 2) & 0x01;
+				auto payloadDescriptor = std::make_unique<PayloadDescriptor>();
+
+				payloadDescriptor->stereo = (uint32_t{ byte } >> 2) & 0x01;
 				payloadDescriptor->code   = byte & 0x03;
 
 				switch (payloadDescriptor->code)
@@ -91,10 +91,10 @@ namespace RTC
 			{
 				MS_TRACE();
 
-				auto* data = packet->GetPayload();
-				auto len   = packet->GetPayloadLength();
+				const auto* const data = packet->GetPayload();
+				const auto len         = packet->GetPayloadLength();
 
-				PayloadDescriptor* payloadDescriptor = Opus::Parse(data, len);
+				std::unique_ptr<PayloadDescriptor> payloadDescriptor{ Opus::Parse(data, len) };
 
 				if (!payloadDescriptor)
 				{
@@ -102,7 +102,7 @@ namespace RTC
 				}
 
 				packet->SetPayloadDescriptorHandler(
-				  std::make_unique<PayloadDescriptorHandler>(payloadDescriptor));
+				  std::make_unique<PayloadDescriptorHandler>(std::move(payloadDescriptor)));
 			}
 
 			/* Instance methods. */
@@ -118,11 +118,11 @@ namespace RTC
 				MS_DUMP_CLEAN(indentation, "</Opus::PayloadDescriptor>");
 			}
 
-			Opus::PayloadDescriptorHandler::PayloadDescriptorHandler(Opus::PayloadDescriptor* payloadDescriptor)
+			Opus::PayloadDescriptorHandler::PayloadDescriptorHandler(
+			  std::unique_ptr<Opus::PayloadDescriptor> payloadDescriptor)
+			  : payloadDescriptor(std::move(payloadDescriptor))
 			{
 				MS_TRACE();
-
-				this->payloadDescriptor.reset(payloadDescriptor);
 			}
 
 			bool Opus::PayloadDescriptorHandler::Process(
@@ -130,10 +130,11 @@ namespace RTC
 			{
 				MS_TRACE();
 
-				auto* context = static_cast<Codecs::Opus::EncodingContext*>(encodingContext);
+				const auto* const context =
+				  static_cast<const Codecs::Opus::EncodingContext*>(encodingContext);
 
-				return !(this->payloadDescriptor->isDtx && context->GetIgnoreDtx());
-			};
+				return !(this->payloadDescriptor->isDtx && context->IsDtxIgnored());
+			}
 		} // namespace Codecs
 	} // namespace RTP
 } // namespace RTC

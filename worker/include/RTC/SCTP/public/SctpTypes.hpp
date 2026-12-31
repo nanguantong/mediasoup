@@ -1,9 +1,12 @@
-#ifndef MS_RTC_SCTP_TYPES_HPP
-#define MS_RTC_SCTP_TYPES_HPP
+#ifndef MS_RTC_SCTP_SCTP_TYPES_HPP
+#define MS_RTC_SCTP_SCTP_TYPES_HPP
 
 #include "common.hpp"
 #include "Utils/UnwrappedSequenceNumber.hpp"
-#include <limits>
+#include <FBS/RTC/SCTP/SctpTypes.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
+#include <limits> // std::numeric_limits
 #include <string_view>
 
 namespace RTC
@@ -88,7 +91,8 @@ namespace RTC
 			{
 				/**
 				 * Indicates that no error has occurred. This will never be the case when
-				 * `OnAssociationError()` or `OnAssociationFailed()` is called.
+				 * `AssociationListenerInterface::OnAssociationError()` or
+				 * `AssociationListenerInterface::OnAssociationFailed()` is called.
 				 */
 				SUCCESS,
 				/**
@@ -224,7 +228,7 @@ namespace RTC
 			}
 
 			/**
-			 * Return value of Association::ResetStreams().
+			 * Return value of `Association::ResetStreams()`.
 			 */
 			enum class ResetStreamsStatus : uint8_t
 			{
@@ -270,8 +274,8 @@ namespace RTC
 			}
 
 			/**
-			 * Return value of Association::SendMessage() and
-			 * Association::SendManyMessages().
+			 * Return value of `Association::SendMessage()` and
+			 * `Association::SendManyMessages()`.
 			 */
 			enum class SendMessageStatus : uint8_t
 			{
@@ -289,7 +293,8 @@ namespace RTC
 
 				/**
 				 * The message was rejected as the payload was larger than what has been
-				 * set as `SctpOptions.maxMessageSize`.
+				 * set as `SctpOptions::maxSendMessageSize` plus
+				 * `SctpOptions::maxMessageOverhead`.
 				 */
 				ERROR_MESSAGE_TOO_LARGE,
 
@@ -356,6 +361,21 @@ namespace RTC
 			 * Unwrapped Message Identifier (MID).
 			 */
 			using UnwrappedMid = Utils::UnwrappedSequenceNumber<uint32_t>;
+
+			class SctpStreamParameters
+			{
+			public:
+				explicit SctpStreamParameters(const FBS::RTC::SCTP::Types::SctpStreamParameters* data);
+
+				flatbuffers::Offset<FBS::RTC::SCTP::Types::SctpStreamParameters> FillBuffer(
+				  flatbuffers::FlatBufferBuilder& builder) const;
+
+			public:
+				uint16_t streamId;
+				bool ordered{ true };
+				std::optional<uint16_t> maxPacketLifeTime;
+				std::optional<uint16_t> maxRetransmits;
+			};
 		} // namespace Types
 	} // namespace SCTP
 } // namespace RTC

@@ -2,8 +2,8 @@
 #define MS_SHARED_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelMessageRegistrator.hpp"
-#include "Channel/ChannelNotifier.hpp"
+#include "channel/ChannelMessageRegistrator.hpp"
+#include "channel/ChannelNotifier.hpp"
 #include "DepLibUV.hpp"
 #include "SharedInterface.hpp"
 #include <string>
@@ -41,6 +41,11 @@ public:
 	int64_t GetTimeUs() override
 	{
 		return DepLibUV::GetTimeUs();
+	}
+
+	int64_t GetTimeEpochMs() override
+	{
+		return DepLibUV::GetTimeEpochMs();
 	}
 
 	uint64_t GetLoopTimeMs() override

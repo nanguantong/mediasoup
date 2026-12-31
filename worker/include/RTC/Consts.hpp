@@ -9,6 +9,11 @@ namespace RTC
 	namespace Consts
 	{
 		/**
+		 * Microseconds from Jan 1, 1900 (NTP epoch) to Jan 1, 1970 (Unix epoch).
+		 */
+		constexpr int64_t UnixNtpOffsetUs{ 2208988800000000 };
+
+		/**
 		 * Bytes an IPv4 header takes, without options.
 		 */
 		constexpr size_t Ipv4HeaderSize{ 20 };
@@ -36,6 +41,12 @@ namespace RTC
 		constexpr size_t TcpFramingSize{ 2 };
 
 		/**
+		 * Maximum number of `listenInfos` of a `WebRtcTransport` or a
+		 * `WebRtcServer`.
+		 */
+		constexpr size_t MaxNumberOfTransportListenInfos{ 100 };
+
+		/**
 		 * Largest RTP packet accepted from the network, measured as received (so
 		 * encrypted if SRTP is in use). Larger ones are discarded.
 		 */
@@ -52,7 +63,7 @@ namespace RTC
 		constexpr size_t OutgoingRtpPacketMaxSize{ 2048 };
 
 		/**
-		 * Bytes that RTX encoding adds to a RTP packet (the original sequence
+		 * Bytes that RTX encoding adds to an RTP packet (the original sequence
 		 * number).
 		 *
 		 * @see https://datatracker.ietf.org/doc/html/rfc4588#section-4
@@ -60,7 +71,7 @@ namespace RTC
 		constexpr size_t RtxOverhead{ 2 };
 
 		/**
-		 * Most bytes that SRTP adds to a RTP packet when protecting it (the longest
+		 * Most bytes that SRTP adds to an RTP packet when protecting it (the longest
 		 * authentication tag).
 		 */
 		constexpr size_t SrtpMaxOverhead{ 16 };
@@ -169,6 +180,20 @@ namespace RTC
 		  "the MID of the probing stream does not fit in a MID RTP header extension");
 
 		/**
+		 * CNAME of the RTP stream the probing packets are sent on.
+		 *
+		 * @remarks
+		 * - The receiver negotiates a stream with this very CNAME, so it cannot be
+		 *   changed without changing the client as well.
+		 */
+		constexpr std::string_view BweProbeRtpCname{ "probator" };
+
+		/**
+		 * Clock rate of the RTP stream the probing packets are sent on (Hz).
+		 */
+		constexpr uint32_t BweProbeRtpClockRate{ 90000 };
+
+		/**
 		 * Lowest bitrate the bandwidth estimation ever produces (bps), so 5 kbps.
 		 */
 		constexpr int64_t BweMinBitrate{ 5000 };
@@ -196,7 +221,7 @@ namespace RTC
 		 * = 1191 bytes.
 		 *
 		 * @remarks
-		 * Value copied from dcSCTP library.
+		 * - Value copied from dcSCTP library.
 		 */
 		constexpr size_t OutgoingSctpPacketMaxSize{ 1191 };
 

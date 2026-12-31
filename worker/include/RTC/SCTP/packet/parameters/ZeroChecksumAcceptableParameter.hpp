@@ -4,8 +4,7 @@
 #include "common.hpp"
 #include "RTC/SCTP/packet/Parameter.hpp"
 #include "Utils.hpp"
-#include <ankerl/unordered_dense.h>
-#include <string>
+#include <string_view>
 
 namespace RTC
 {
@@ -28,8 +27,11 @@ namespace RTC
 
 		class ZeroChecksumAcceptableParameter : public Parameter
 		{
-			// We need that chunk calls protected and private methods in this class.
+			// We need that `Chunk` calls protected and private methods in this class.
 			friend class Chunk;
+
+		public:
+			static constexpr size_t ZeroChecksumAcceptableParameterHeaderLength{ 8 };
 
 		public:
 			/**
@@ -47,15 +49,12 @@ namespace RTC
 			{
 				NONE            = 0x00000000,
 				SCTP_OVER_DTLS  = 0x00000001,
-				TRUSTED_NETWORK = 0xFFFFFFFE,
+				TRUSTED_NETWORK = 0xFFFFFFFE
 			};
 
 		public:
-			static constexpr size_t ZeroChecksumAcceptableParameterHeaderLength{ 8 };
-
-		public:
 			/**
-			 * Parse a ZeroChecksumAcceptableParameter.
+			 * Parse a `ZeroChecksumAcceptableParameter`.
 			 *
 			 * @remarks
 			 * - `bufferLength` may exceed the exact length of the parameter.
@@ -63,19 +62,43 @@ namespace RTC
 			static ZeroChecksumAcceptableParameter* Parse(const uint8_t* buffer, size_t bufferLength);
 
 			/**
-			 * Create a ZeroChecksumAcceptableParameter.
+			 * Create a `ZeroChecksumAcceptableParameter`.
 			 *
 			 * @remarks
 			 * - `bufferLength` could be greater than the parameter real length.
 			 */
 			static ZeroChecksumAcceptableParameter* Factory(uint8_t* buffer, size_t bufferLength);
 
-			static const std::string& AlternateErrorDetectionMethodToString(
-			  AlternateErrorDetectionMethod alternateErrorDetectionMethod);
+			static constexpr std::string_view AlternateErrorDetectionMethodToString(
+			  AlternateErrorDetectionMethod alternateErrorDetectionMethod)
+			{
+				switch (alternateErrorDetectionMethod)
+				{
+					case AlternateErrorDetectionMethod::NONE:
+					{
+						return "NONE";
+					}
+
+					case AlternateErrorDetectionMethod::SCTP_OVER_DTLS:
+					{
+						return "SCTP_OVER_DTLS";
+					}
+
+					case AlternateErrorDetectionMethod::TRUSTED_NETWORK:
+					{
+						return "TRUSTED_NETWORK";
+					}
+
+					default:
+					{
+						return "UNKNOWN";
+					}
+				}
+			}
 
 		private:
 			/**
-			 * Parse a ZeroChecksumAcceptableParameter.
+			 * Parse a `ZeroChecksumAcceptableParameter`.
 			 *
 			 * @remarks
 			 * - To be used only by `Chunk::ParseParameters()`.
@@ -83,12 +106,9 @@ namespace RTC
 			static ZeroChecksumAcceptableParameter* ParseStrict(
 			  const uint8_t* buffer, size_t bufferLength, uint16_t parameterLength, uint8_t padding);
 
-			static const ankerl::unordered_dense::map<AlternateErrorDetectionMethod, std::string>
-			  AlternateErrorDetectionMethod2String;
-
 		private:
 			/**
-			 * Only used by Parse(), ParseStrict() and Factory() static methods.
+			 * Only used by `Parse()`, `ParseStrict()` and `Factory()` static methods.
 			 */
 			ZeroChecksumAcceptableParameter(uint8_t* buffer, size_t bufferLength);
 
@@ -118,7 +138,7 @@ namespace RTC
 
 			void SetAlternateErrorDetectionMethod(AlternateErrorDetectionMethod alternateErrorDetectionMethod);
 
-		private:
+		protected:
 			ZeroChecksumAcceptableParameter* SoftClone(const uint8_t* buffer) const final;
 
 			/**

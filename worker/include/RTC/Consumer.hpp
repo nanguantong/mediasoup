@@ -2,24 +2,26 @@
 #define MS_RTC_CONSUMER_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelRequest.hpp"
-#include "Channel/ChannelSocket.hpp"
+#include "channel/ChannelRequest.hpp"
+#include "channel/ChannelSocket.hpp"
 #include "RTC/BWE/BitrateAllocator.hpp"
 #include "RTC/ConsumerTypes.hpp"
 #include "RTC/ProducerStreamManager.hpp"
 #include "RTC/RTCP/packet/AnyPayloadSpecificFeedbackPacket.hpp"
 #include "RTC/RTCP/packet/AnyReportPacket.hpp"
 #include "RTC/RTCP/packet/NackPacket.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
 #include "RTC/RTP/RtpStreamRecv.hpp"
 #include "RTC/RTP/RtpStreamSend.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "RTC/SeqManager.hpp"
+#include "RTC/StatsCollector.hpp"
 #include "SharedInterface.hpp"
 #include "Utils.hpp"
-#include <FBS/consumer.h>
-#include <FBS/transport.h>
+#include <FBS/RTC/Consumer.h>
+#include <FBS/RTC/Transport.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
 #include <ankerl/unordered_dense.h>
 #include <bitset>
 #include <map>
@@ -44,25 +46,29 @@ namespace RTC
 			virtual ~Listener() = default;
 
 		public:
-			virtual void OnConsumerSendRtpPacket(RTC::Consumer* consumer, RTC::RTP::Packet* packet) = 0;
+			/**
+			 * @param discardedOnSend - Counters of the stream the packet belongs to,
+			 *   for the send callback of the packet to hold a weak reference to.
+			 */
+			virtual void OnConsumerSendRtpPacket(
+			  RTC::Consumer* consumer,
+			  RTC::RTP::Packet* packet,
+			  const std::shared_ptr<RTC::RTP::RtpStreamSend::DiscardedOnSend>& discardedOnSend) = 0;
 
-			virtual void OnConsumerRetransmitRtpPacket(RTC::Consumer* consumer, RTC::RTP::Packet* packet) = 0;
+			/**
+			 * @param discardedOnSend - Counters of the stream the packet belongs to,
+			 *   for the send callback of the packet to hold a weak reference to.
+			 */
+			virtual void OnConsumerRetransmitRtpPacket(
+			  RTC::Consumer* consumer,
+			  RTC::RTP::Packet* packet,
+			  const std::shared_ptr<RTC::RTP::RtpStreamSend::DiscardedOnSend>& discardedOnSend) = 0;
 
 			virtual void OnConsumerKeyFrameRequested(RTC::Consumer* consumer, uint32_t mappedSsrc) = 0;
 
 			virtual void OnConsumerNeedBitrateChange(RTC::Consumer* consumer) = 0;
 
 			virtual void OnConsumerProducerClosed(RTC::Consumer* consumer) = 0;
-		};
-
-	private:
-		struct TraceEventTypes
-		{
-			bool rtp{ false };
-			bool keyframe{ false };
-			bool nack{ false };
-			bool pli{ false };
-			bool fir{ false };
 		};
 
 	private:
@@ -75,35 +81,32 @@ namespace RTC
 		Consumer(
 		  SharedInterface* shared,
 		  const std::string& id,
+		  const std::string& transportStatsId,
 		  const std::string& producerId,
 		  RTC::Consumer::Listener* listener,
-		  const FBS::Transport::ConsumeRequest* data);
+		  const FBS::RTC::TransportConsumeRequest* data);
 
 		~Consumer() override;
 
-		flatbuffers::Offset<FBS::Consumer::DumpResponse> FillBuffer(
+		flatbuffers::Offset<FBS::RTC::ConsumerDump> FillBuffer(flatbuffers::FlatBufferBuilder& builder) const;
+
+		void FillBufferStats(
+		  flatbuffers::FlatBufferBuilder& builder, RTC::StatsCollector& statsCollector) const;
+
+		flatbuffers::Offset<FBS::RTC::ConsumerScore> FillBufferScore(
 		  flatbuffers::FlatBufferBuilder& builder) const;
 
-		flatbuffers::Offset<FBS::Consumer::BaseConsumerDump> FillBufferBase(
-		  flatbuffers::FlatBufferBuilder& builder) const;
-
-		flatbuffers::Offset<FBS::Consumer::GetStatsResponse> FillBufferStats(
-		  flatbuffers::FlatBufferBuilder& builder);
-
-		flatbuffers::Offset<FBS::Consumer::ConsumerScore> FillBufferScore(
-		  flatbuffers::FlatBufferBuilder& builder) const;
-
-		RTC::Media::Kind GetKind() const
+		RTC::RTP::Types::MediaKind GetKind() const
 		{
 			return this->kind;
 		}
 
-		const RTC::RtpParameters& GetRtpParameters() const
+		const RTC::RTP::Types::RtpParameters& GetRtpParameters() const
 		{
 			return this->rtpParameters;
 		}
 
-		const RTC::RTP::ExtensionMapping& GetRtpExtensionMapping() const
+		const RTC::RTP::Types::ExtensionMapping& GetRtpExtensionMapping() const
 		{
 			return this->rtpExtensionMapping;
 		}
@@ -118,7 +121,7 @@ namespace RTC
 			return this->rtpExtensionMapping.dependencyDescriptor != 0;
 		}
 
-		RTC::RtpParameters::Type GetType() const
+		RTC::RTP::Types::RtpParametersType GetType() const
 		{
 			return this->type;
 		}
@@ -150,6 +153,11 @@ namespace RTC
 			return this->rtxSsrcs;
 		}
 
+		const std::vector<RTC::RTP::Types::RtpEncodingParameters>& GetConsumableRtpEncodings() const
+		{
+			return this->consumableRtpEncodings;
+		}
+
 		std::vector<RTC::RTP::RtpStreamSend*> GetRtpStreams() const
 		{
 			std::vector<RTC::RTP::RtpStreamSend*> rtpStreams;
@@ -166,14 +174,8 @@ namespace RTC
 
 		bool IsActive() const override
 		{
-			// clang-format off
 			return (
-				this->transportConnected &&
-				!this->paused &&
-				!this->producerPaused &&
-				!this->producerClosed
-			);
-			// clang-format on
+			  this->transportConnected && !this->paused && !this->producerPaused && !this->producerClosed);
 		}
 
 		void TransportConnected();
@@ -266,6 +268,13 @@ namespace RTC
 		RTC::RTP::RtpStreamSend::ReceiverReportResult ReceiveRtcpReportBlock(
 		  const RTC::RTCP::AnyReportPacket::ReportBlock& reportBlock, int64_t receivedAtUs);
 
+		/**
+		 * @returns What the RTX stream lost since the previous report block about
+		 *   it, or no value if it measures nothing.
+		 */
+		std::optional<RTC::RTP::RtpStreamSend::Loss> ReceiveRtxRtcpReportBlock(
+		  const RTC::RTCP::AnyReportPacket::ReportBlock& reportBlock);
+
 		int64_t GetTransmissionRate(int64_t nowMs);
 
 		/**
@@ -274,24 +283,10 @@ namespace RTC
 		 */
 		std::optional<float> GetRttMs() const;
 
-		/* Methods inherited from Channel::ChannelSocket::RequestHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::RequestHandler.
+
 		void HandleRequest(Channel::ChannelRequest* request) override;
-
-	private:
-		void EmitTraceEventRtpAndKeyFrameTypes(const RTC::RTP::Packet* packet, bool isRtx = false) const;
-
-		void EmitTraceEventRtcpPliType(uint32_t ssrc) const;
-
-		void EmitTraceEventRtcpFirType(uint32_t ssrc) const;
-
-		void EmitTraceEventRtcpNackType() const;
-
-		void EmitTraceEvent(const flatbuffers::Offset<FBS::Consumer::TraceNotification>& notification) const;
-
-		void EmitScore() const;
-
-		void EmitLayersChange() const;
 
 	private:
 		void UserOnTransportConnected();
@@ -305,15 +300,33 @@ namespace RTC
 	private:
 		void CreateRtpStreams();
 
-		/* Pure virtual methods inherited from RtpStreamSend::Listener. */
+	private:
+		void EmitScore() const;
+
+		void EmitLayersChange() const;
+
+		void EmitTraceEventRtpAndKeyFrameTypes(const RTC::RTP::Packet* packet, bool isRtx = false) const;
+
+		void EmitTraceEventRtcpPliType(uint32_t ssrc) const;
+
+		void EmitTraceEventRtcpFirType(uint32_t ssrc) const;
+
+		void EmitTraceEventRtcpNackType() const;
+
+		void EmitTraceEvent(
+		  const flatbuffers::Offset<FBS::RTC::ConsumerTraceNotification>& notification) const;
+
 	public:
+		// Pure virtual methods inherited from RtpStreamSend::Listener.
+
 		void OnRtpStreamScore(RTC::RTP::RtpStream* rtpStream, uint8_t score, uint8_t previousScore) override;
 
 		void OnRtpStreamRetransmitRtpPacket(
 		  RTC::RTP::RtpStreamSend* rtpStream, RTC::RTP::Packet* packet) override;
 
-		/* Pure virtual methods inherited from ProducerStreamManager::Listener. */
 	public:
+		// Pure virtual methods inherited from ProducerStreamManager::Listener.
+
 		void OnProducerStreamManagerKeyFrameRequested(uint32_t mappedSsrc) override;
 
 		void OnProducerStreamManagerNeedBitrateChange() override;
@@ -325,38 +338,42 @@ namespace RTC
 		void OnProducerStreamManagerScore() override;
 
 	public:
-		// Passed by argument.
 		const std::string id;
+		/**
+		 * Id of the transport stats object of the Transport this Consumer belongs to.
+		 */
+		const std::string transportStatsId;
 		const std::string producerId;
 
 	private:
-		// Passed by argument.
 		SharedInterface* const shared;
 		RTC::Consumer::Listener* const listener;
-		const RTC::Media::Kind kind;
-		RTC::RtpParameters rtpParameters;
-		RTC::RtpParameters::Type type;
-		std::vector<RTC::RtpEncodingParameters> consumableRtpEncodings;
-		RTC::RTP::ExtensionMapping rtpExtensionMapping;
+		const RTC::RTP::Types::MediaKind kind;
+		const RTC::RTP::Types::RtpParameters rtpParameters;
+		RTC::RTP::Types::RtpParametersType type;
+		std::vector<RTC::RTP::Types::RtpEncodingParameters> consumableRtpEncodings;
+		RTC::RTP::Types::ExtensionMapping rtpExtensionMapping;
 		const std::vector<uint8_t>* producerRtpStreamScores{ nullptr };
-		// Others.
 		std::bitset<128> supportedCodecPayloadTypes;
 		int64_t lastRtcpSentAtUs{ 0 };
-		int64_t maxRtcpIntervalMs;
-		// Whether a bitrate allocation is running for this Transport. While it is
-		// false nobody would answer a round, so this one is told nothing about
-		// bitrate and its manager applies the layers it works out.
+		const int64_t maxRtcpIntervalMs;
+		/**
+		 * Whether a bitrate allocation is running for this Transport. While it is
+		 * false nobody would answer a round, so this one is told nothing about
+		 * bitrate and its manager applies the layers it works out.
+		 */
 		bool bweManaged{ false };
 		uint8_t priority{ 1 };
-		TraceEventTypes traceEventTypes;
+		RTC::ConsumerTypes::TraceEventTypes traceEventTypes;
 		const bool pipe;
-		// Others.
 		std::vector<std::unique_ptr<RTC::RTP::RtpStreamSend>> rtpStreams;
 		ankerl::unordered_dense::map<uint32_t, uint32_t> mapMappedSsrcSsrc;
 		ankerl::unordered_dense::map<uint32_t, RTC::RTP::RtpStreamSend*> mapSsrcRtpStream;
 		ankerl::unordered_dense::map<RTC::RTP::RtpStreamSend*, RTC::SeqManager<uint16_t>> mapRtpStreamRtpSeqManager;
-		// Buffers to store packets that arrive earlier than the first packet of the
-		// video key frame.
+		/**
+		 * Buffers to store packets that arrive earlier than the first packet of the
+		 * video key frame.
+		 */
 		ankerl::unordered_dense::map<RTC::RTP::RtpStreamSend*, RetransmissionBuffer>
 		  mapRtpStreamTargetLayerRetransmissionBuffer;
 		std::vector<uint32_t> mediaSsrcs;

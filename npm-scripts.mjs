@@ -35,6 +35,7 @@ const ESLINT_IGNORE_PATHS = ['node/src/fbs'];
 // NOTE: Prettier ignores paths in .gitignore so we don't need to care about
 // node/src/fbs.
 const PRETTIER_PATHS = [
+	'.github',
 	'CHANGELOG.md',
 	'CONTRIBUTING.md',
 	'README.md',
@@ -203,6 +204,18 @@ async function run() {
 
 		case 'tidy:worker:fix': {
 			tidyWorker({ fix: true });
+
+			break;
+		}
+
+		case 'tidy:worker-changes': {
+			tidyWorkerChanges({ fix: false });
+
+			break;
+		}
+
+		case 'tidy:worker-changes:fix': {
+			tidyWorkerChanges({ fix: true });
 
 			break;
 		}
@@ -425,6 +438,18 @@ function tidyWorker({ fix }) {
 	}
 }
 
+function tidyWorkerChanges({ fix }) {
+	logInfo(`tidyWorkerChanges() [fix:${fix}]`);
+
+	installInvoke();
+
+	if (fix) {
+		executeCmd(`"${PYTHON}" -m invoke -r worker tidy-changes-fix`);
+	} else {
+		executeCmd(`"${PYTHON}" -m invoke -r worker tidy-changes`);
+	}
+}
+
 async function flatcNode({ force }) {
 	// Skip flatbuffers generation if the output already exists, unless forced.
 	if (!force && fs.existsSync(path.join('node', 'src', 'fbs'))) {
@@ -470,15 +495,25 @@ async function flatcNode({ force }) {
 
 	for (const dirent of fs.readdirSync(path.join('worker', 'fbs'), {
 		withFileTypes: true,
+		recursive: true,
 	})) {
 		if (!dirent.isFile() || path.parse(dirent.name).ext !== '.fbs') {
 			continue;
 		}
 
-		const filePath = path.resolve(path.join('worker', 'fbs', dirent.name));
+		const filePath = path.resolve(path.join(dirent.parentPath, dirent.name));
 
+		// NOTE: `--ts-omit-entrypoint` prevents flatc from writing the index file
+		// of each namespace (e.g. `fbs/rtc.ts`), so every type is imported from
+		// its own file. Those index files are wrong:
+		// - Each schema rewrites the index file of its namespace with only its
+		//   own types, so a namespace spread over several schemas loses most of
+		//   them: https://github.com/google/flatbuffers/issues/9599
+		// - Namespaces with three or more levels get wrong paths and re-exports
+		//   of namespaces that are not their children:
+		//   https://github.com/google/flatbuffers/issues/9597
 		executeCmd(
-			`"${flatc}" --ts --ts-no-import-ext --gen-object-api -o "${out}" "${filePath}"`
+			`"${flatc}" --ts --ts-no-import-ext --ts-omit-entrypoint --gen-object-api -o "${out}" "${filePath}"`
 		);
 	}
 }
@@ -661,25 +696,17 @@ async function prebuildWorker() {
 	const workerPrebuildTarPath = `${WORKER_PREBUILD_DIR}/${workerPrebuildTar}`;
 
 	try {
-		await new Promise((resolve, reject) => {
-			// Generate a gzip file which just contains mediasoup-worker binary
-			// without any folder.
-			tar
-				.create(
-					{
-						cwd: WORKER_RELEASE_DIR,
-						gzip: true,
-						strict: true,
-					},
-					[WORKER_RELEASE_BIN]
-				)
-				// This is needed for the case in which tar.create() fails before
-				// invoking pipe() on its result.
-				.on('error', reject)
-				.pipe(fs.createWriteStream(workerPrebuildTarPath))
-				.on('finish', resolve)
-				.on('error', reject);
-		});
+		// Generate a gzip file which just contains mediasoup-worker binary
+		// without any folder.
+		await tar.create(
+			{
+				cwd: WORKER_RELEASE_DIR,
+				file: workerPrebuildTarPath,
+				gzip: true,
+				strict: true,
+			},
+			[WORKER_RELEASE_BIN]
+		);
 	} catch (error) {
 		logError(
 			'prebuildWorker() | failed to create mediasoup-worker prebuilt tar file:',
@@ -737,79 +764,77 @@ async function downloadPrebuiltWorker() {
 
 	ensureDir(WORKER_RELEASE_DIR);
 
-	return new Promise(resolve => {
+	try {
 		// Extract mediasoup-worker in the official mediasoup-worker path.
-		res.body
-			.pipe(
-				tar.extract({
-					cwd: WORKER_RELEASE_DIR,
-					newer: false,
-					strict: true,
-				})
-			)
-			.on('finish', () => {
-				logInfo(
-					'downloadPrebuiltWorker() | got mediasoup-worker prebuilt binary'
-				);
+		await tar.extract({
+			input: res.body,
+			cwd: WORKER_RELEASE_DIR,
+			newer: false,
+			strict: true,
+		});
+	} catch (error) {
+		logError(
+			`downloadPrebuiltWorker() | failed to extract downloaded mediasoup-worker prebuilt binary:`,
+			error
+		);
 
-				try {
-					// Give execution permission to the binary.
-					fs.chmodSync(WORKER_RELEASE_BIN_PATH, 0o775);
-				} catch (error) {
-					logWarn(
-						`downloadPrebuiltWorker() | failed to give execution permissions to the mediasoup-worker prebuilt binary: ${error}`
-					);
-				}
+		return false;
+	}
 
-				// Let's confirm that the fetched mediasoup-worker prebuit binary does
-				// run in current host. This is to prevent weird issues related to
-				// different versions of libc in the system and so on.
-				// So run mediasoup-worker without the required MEDIASOUP_VERSION env
-				// and expect exit code 41 (see main.cpp).
+	logInfo('downloadPrebuiltWorker() | got mediasoup-worker prebuilt binary');
 
-				logInfo(
-					'downloadPrebuiltWorker() | checking fetched mediasoup-worker prebuilt binary in current host'
-				);
+	try {
+		// Give execution permission to the binary.
+		fs.chmodSync(WORKER_RELEASE_BIN_PATH, 0o775);
+	} catch (error) {
+		logWarn(
+			`downloadPrebuiltWorker() | failed to give execution permissions to the mediasoup-worker prebuilt binary: ${error}`
+		);
+	}
 
-				try {
-					const resolvedBinPath = path.resolve(WORKER_RELEASE_BIN_PATH);
+	// Let's confirm that the fetched mediasoup-worker prebuit binary does
+	// run in current host. This is to prevent weird issues related to
+	// different versions of libc in the system and so on.
+	// So run mediasoup-worker without the required MEDIASOUP_VERSION env
+	// and expect exit code 41 (see main.cpp).
 
-					// This will always fail on purpose, but if status code is 41 then
-					// it's good.
-					execSync(`"${resolvedBinPath}"`, {
-						stdio: ['ignore', 'ignore', 'ignore'],
-						// Ensure no env is passed to avoid accidents.
-						env: {},
-					});
-				} catch (error) {
-					if (error.status === 41) {
-						logInfo(
-							'downloadPrebuiltWorker() | fetched mediasoup-worker prebuilt binary is valid for current host'
-						);
+	logInfo(
+		'downloadPrebuiltWorker() | checking fetched mediasoup-worker prebuilt binary in current host'
+	);
 
-						resolve(true);
-					} else {
-						logError(
-							`downloadPrebuiltWorker() | fetched mediasoup-worker prebuilt binary fails to run in this host [status:${error.status}]`
-						);
+	let status = 0;
 
-						try {
-							fs.unlinkSync(WORKER_RELEASE_BIN_PATH);
-						} catch (error2) {}
+	try {
+		const resolvedBinPath = path.resolve(WORKER_RELEASE_BIN_PATH);
 
-						resolve(false);
-					}
-				}
-			})
-			.on('error', error => {
-				logError(
-					`downloadPrebuiltWorker() | failed to extract downloaded mediasoup-worker prebuilt binary:`,
-					error
-				);
+		// This will always fail on purpose, but if status code is 41 then
+		// it's good.
+		execSync(`"${resolvedBinPath}"`, {
+			stdio: ['ignore', 'ignore', 'ignore'],
+			// Ensure no env is passed to avoid accidents.
+			env: {},
+		});
+	} catch (error) {
+		if (error.status === 41) {
+			logInfo(
+				'downloadPrebuiltWorker() | fetched mediasoup-worker prebuilt binary is valid for current host'
+			);
 
-				resolve(false);
-			});
-	});
+			return true;
+		}
+
+		status = error.status;
+	}
+
+	logError(
+		`downloadPrebuiltWorker() | fetched mediasoup-worker prebuilt binary fails to run in this host [status:${status}]`
+	);
+
+	try {
+		fs.unlinkSync(WORKER_RELEASE_BIN_PATH);
+	} catch (error) {}
+
+	return false;
 }
 
 function checkGitClean() {

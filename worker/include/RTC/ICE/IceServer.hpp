@@ -3,11 +3,10 @@
 
 #include "common.hpp"
 #include "handles/TimerHandleInterface.hpp"
+#include "RTC/ICE/IceTypes.hpp"
 #include "RTC/ICE/StunPacket.hpp"
 #include "RTC/TransportTuple.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/webRtcTransport.h>
-#include <ankerl/unordered_dense.h>
 #include <list>
 #include <string>
 #include <string_view>
@@ -19,15 +18,6 @@ namespace RTC
 		class IceServer : public TimerHandleInterface::Listener
 		{
 		public:
-			enum class IceState : uint8_t
-			{
-				NEW = 1,
-				CONNECTED,
-				COMPLETED,
-				DISCONNECTED,
-			};
-
-		public:
 			class Listener
 			{
 			public:
@@ -35,7 +25,7 @@ namespace RTC
 
 			public:
 				/**
-				 * These callbacks are guaranteed to be called before ProcessStunPacket()
+				 * These callbacks are guaranteed to be called before `ProcessStunPacket()`
 				 * returns, so the given pointers are still usable.
 				 */
 				virtual void OnIceServerSendStunPacket(
@@ -50,7 +40,7 @@ namespace RTC
 				  RTC::ICE::IceServer* iceServer, const std::string& usernameFragment) = 0;
 
 				virtual void OnIceServerTupleAdded(
-				  RTC::ICE::IceServer* iceServer, const RTC::TransportTuple* tuple) = 0;
+				  RTC::ICE::IceServer* iceServer, RTC::TransportTuple* tuple) = 0;
 
 				virtual void OnIceServerTupleRemoved(
 				  RTC::ICE::IceServer* iceServer, RTC::TransportTuple* tuple) = 0;
@@ -64,14 +54,6 @@ namespace RTC
 
 				virtual void OnIceServerDisconnected(RTC::ICE::IceServer* iceServer) = 0;
 			};
-
-		public:
-			static const std::string& IceStateToString(IceState iceState);
-
-			static FBS::WebRtcTransport::IceState IceStateToFbs(IceState state);
-
-		private:
-			static const ankerl::unordered_dense::map<IceState, std::string> IceState2String;
 
 		public:
 			IceServer(
@@ -98,14 +80,33 @@ namespace RTC
 				return this->password;
 			}
 
-			IceState GetState() const
+			Types::IceState GetState() const
 			{
 				return this->state;
+			}
+
+			Types::IceRole GetRole() const
+			{
+				return this->role;
+			}
+
+			const std::list<RTC::TransportTuple>& GetTuples() const
+			{
+				return this->tuples;
 			}
 
 			RTC::TransportTuple* GetSelectedTuple() const
 			{
 				return this->selectedTuple;
+			}
+
+			/**
+			 * Number of times the selected tuple has changed, counting also going from
+			 * having none to having one and the other way around.
+			 */
+			uint32_t GetSelectedTupleChanges() const
+			{
+				return this->selectedTupleChanges;
 			}
 
 			void RestartIce(const std::string& usernameFragment, const std::string& password);
@@ -137,17 +138,17 @@ namespace RTC
 			  RTC::TransportTuple* tuple, bool hasUseCandidate, bool hasNomination, uint32_t nomination);
 
 			/**
-			 * Store the given tuple and return its stored address.
+			 * Stores the given tuple and returns its stored address.
 			 */
 			RTC::TransportTuple* AddTuple(RTC::TransportTuple* tuple);
 
 			/**
-			 * If the given tuple exists return its stored address, nullptr otherwise.
+			 * If the given tuple exists, returns its stored address, `nullptr` otherwise.
 			 */
-			RTC::TransportTuple* HasTuple(const RTC::TransportTuple* tuple) const;
+			RTC::TransportTuple* GetStoredTuple(const RTC::TransportTuple* tuple) const;
 
 			/**
-			 * Set the given tuple as the selected tuple.
+			 * Sets the given tuple as the selected tuple.
 			 *
 			 * @remarks
 			 * - The given tuple MUST be already stored within the list.
@@ -170,24 +171,28 @@ namespace RTC
 
 			void StopConsentCheck();
 
-			/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
 		public:
+			// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 			void OnTimer(TimerHandleInterface* timer) override;
 
 		private:
-			// Passed by argument.
 			Listener* const listener;
 			SharedInterface* const shared;
 			std::string usernameFragment;
 			std::string password;
 			int64_t consentTimeoutMs;
-			// Others.
 			std::string oldUsernameFragment;
 			std::string oldPassword;
-			IceState state{ IceState::NEW };
+			Types::IceState state{ Types::IceState::NEW };
+			/**
+			 * Always controlled since this is an ICE-Lite agent.
+			 */
+			const Types::IceRole role{ Types::IceRole::CONTROLLED };
 			uint32_t remoteNomination{ 0 };
 			std::list<RTC::TransportTuple> tuples;
 			RTC::TransportTuple* selectedTuple{ nullptr };
+			uint32_t selectedTupleChanges{ 0 };
 			std::unique_ptr<TimerHandleInterface> consentCheckTimer;
 			bool isRemovingTuples{ false };
 		};

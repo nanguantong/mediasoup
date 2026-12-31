@@ -2,6 +2,7 @@
 #include "DepLibSRTP.hpp"
 #include "DepLibUV.hpp"
 #include "DepOpenSSL.hpp"
+#include "RTC/DTLS/DtlsTransport.hpp"
 #include "Settings.hpp"
 #include "Utils.hpp"
 #include <uv.h>
@@ -11,6 +12,11 @@
 #include <string>
 #include <vector>
 
+// NOTE: An invalid `MS_TEST_LOG_LEVEL` makes `Settings::SetLogLevel()` throw,
+// and a failed allocation throws too. Escaping `main()` ends in
+// `std::terminate()`, which prints the exception and makes the test run fail,
+// as it must.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char* argv[])
 {
 	std::string logLevel{ "none" };
@@ -48,6 +54,7 @@ int main(int argc, char* argv[])
 	DepOpenSSL::ClassInit();
 	DepLibSRTP::ClassInit();
 	Utils::Crypto::ClassInit();
+	RTC::DTLS::DtlsTransport::ClassInit();
 
 	Catch::Session session;
 
@@ -61,6 +68,7 @@ int main(int argc, char* argv[])
 	// Free static stuff.
 	DepLibSRTP::ClassDestroy();
 	Utils::Crypto::ClassDestroy();
+	RTC::DTLS::DtlsTransport::ClassDestroy();
 	DepLibUV::ClassDestroy();
 
 	return status;

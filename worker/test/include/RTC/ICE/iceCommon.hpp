@@ -18,7 +18,7 @@ namespace iceCommon
 {
 	// NOTE: We need to declare them here with `extern` and then define them in
 	// iceCommon.cpp.
-	// NOTE: Random size buffers because anyway we use sizeof(XxxxBuffer).
+	// NOTE: Random size buffers because anyway we use `sizeof(XxxxBuffer)`.
 	// NOTE: The `alignas(4)` must match the one in the definitions in
 	// iceCommon.cpp. Without it, the compiler may assume that these arrays have a
 	// larger alignment (on x86_64 an array of 16 bytes or more is assumed to be
@@ -35,6 +35,7 @@ namespace iceCommon
 	void ResetBuffers();
 } // namespace iceCommon
 
+// NOTE: String arguments may be "", hence the NOLINTs inside.
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define CHECK_STUN_PACKET(                                                                               \
   /*const RTC::ICE::StunPacket**/ packet,                                                                \
@@ -80,12 +81,16 @@ namespace iceCommon
 		  static_cast<size_t>(Utils::Byte::Get2Bytes(packet->GetBuffer(), 2)) +                              \
 		    RTC::ICE::StunPacket::FixedHeaderLength ==                                                       \
 		  length);                                                                                           \
-		REQUIRE(packet->GetAvailableLength() == packet->GetBufferLength() - packet->GetLength());            \
+		REQUIRE(packet->GetAvailableBufferLength() == packet->GetBufferLength() - packet->GetLength());      \
 		REQUIRE(Utils::Byte::IsPaddedTo4Bytes(packet->GetLength()) == true);                                 \
 		REQUIRE(packet->GetClass() == klass);                                                                \
 		REQUIRE(packet->GetMethod() == method);                                                              \
 		REQUIRE(packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::USERNAME) == hasUsername);         \
-		REQUIRE(packet->GetUsername() == username);                                                          \
+                                                                                                         \
+		const std::string_view obtainedUsername = packet->GetUsername();                                     \
+                                                                                                         \
+		/* NOLINTNEXTLINE(readability-container-size-empty) */                                               \
+		REQUIRE(obtainedUsername == username);                                                               \
 		REQUIRE(packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::PRIORITY) == hasPriority);         \
 		REQUIRE(packet->GetPriority() == priority);                                                          \
 		REQUIRE(                                                                                             \
@@ -100,16 +105,21 @@ namespace iceCommon
 		REQUIRE(packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::NOMINATION) == hasNomination);     \
 		REQUIRE(packet->GetNomination() == nomination);                                                      \
 		REQUIRE(packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::SOFTWARE) == hasSoftware);         \
-		REQUIRE(packet->GetSoftware() == software);                                                          \
+                                                                                                         \
+		const std::string_view obtainedSoftware = packet->GetSoftware();                                     \
+                                                                                                         \
+		/* NOLINTNEXTLINE(readability-container-size-empty) */                                               \
+		REQUIRE(obtainedSoftware == software);                                                               \
 		REQUIRE(                                                                                             \
 		  packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::XOR_MAPPED_ADDRESS) ==                   \
 		  hasXorMappedAddress);                                                                              \
 		REQUIRE(packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::ERROR_CODE) == hasErrorCode);      \
                                                                                                          \
-		std::string_view obtainedErrorReasonPhrase;                                                          \
+		const RTC::ICE::StunPacket::ErrorCode obtainedErrorCode = packet->GetErrorCode();                    \
                                                                                                          \
-		REQUIRE(packet->GetErrorCode(obtainedErrorReasonPhrase) == errorCode);                               \
-		REQUIRE(obtainedErrorReasonPhrase == errorReasonPhrase);                                             \
+		REQUIRE(obtainedErrorCode.code == errorCode);                                                        \
+		/* NOLINTNEXTLINE(readability-container-size-empty) */                                               \
+		REQUIRE(obtainedErrorCode.reasonPhrase == errorReasonPhrase);                                        \
 		REQUIRE(                                                                                             \
 		  packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::MESSAGE_INTEGRITY) ==                    \
 		  hasMessageIntegrity);                                                                              \
@@ -120,7 +130,12 @@ namespace iceCommon
 		{                                                                                                    \
 			REQUIRE(packet->IsProtected());                                                                    \
 			REQUIRE_THROWS_AS(packet->Protect(), MediaSoupError);                                              \
+			REQUIRE_THROWS_AS(packet->Protect("isoiulkajdlkja"), MediaSoupError);                              \
 			REQUIRE_THROWS_AS(packet->AddUsername("foo"), MediaSoupError);                                     \
+		}                                                                                                    \
+		else                                                                                                 \
+		{                                                                                                    \
+			REQUIRE(!packet->IsProtected());                                                                   \
 		}                                                                                                    \
                                                                                                          \
 		REQUIRE(                                                                                             \
@@ -137,14 +152,6 @@ namespace iceCommon
 		  RTC::ICE::StunPacket::AuthenticationResult::OK);                                                   \
 		REQUIRE(                                                                                             \
 		  packet->CheckAuthentication("kasjdhaksjhd") != RTC::ICE::StunPacket::AuthenticationResult::OK);    \
-                                                                                                         \
-		if (                                                                                                 \
-		  packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::MESSAGE_INTEGRITY) ||                    \
-		  packet->HasAttribute(RTC::ICE::StunPacket::AttributeType::FINGERPRINT))                            \
-		{                                                                                                    \
-			REQUIRE_THROWS_AS(packet->Protect("isoiulkajdlkja"), MediaSoupError);                              \
-			REQUIRE_THROWS_AS(packet->Protect(), MediaSoupError);                                              \
-		}                                                                                                    \
                                                                                                          \
 		REQUIRE_THROWS_AS(                                                                                   \
 		  const_cast<RTC::ICE::StunPacket*>(packet)->Serialize(iceCommon::ThrowBuffer, length - 1),          \

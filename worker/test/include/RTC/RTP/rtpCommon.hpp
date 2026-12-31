@@ -16,7 +16,7 @@ namespace rtpCommon
 {
 	// NOTE: We need to declare them here with `extern` and then define them in
 	// rtpCommon.cpp.
-	// NOTE: Random size buffers because anyway we use sizeof(XxxxBuffer).
+	// NOTE: Random size buffers because anyway we use `sizeof(XxxxBuffer)`.
 	// NOTE: The `alignas(4)` must match the one in the definitions in
 	// rtpCommon.cpp. Without it, the compiler may assume that these arrays have a
 	// larger alignment (on x86_64 an array of 16 bytes or more is assumed to be
@@ -67,7 +67,7 @@ namespace rtpCommon
 		REQUIRE(packet->GetBufferLength() == bufferLength);                                                  \
 		REQUIRE(packet->GetLength() != 0);                                                                   \
 		REQUIRE(packet->GetLength() == length);                                                              \
-		REQUIRE(packet->GetAvailableLength() == packet->GetBufferLength() - packet->GetLength());            \
+		REQUIRE(packet->GetAvailableBufferLength() == packet->GetBufferLength() - packet->GetLength());      \
 		REQUIRE(static_cast<uint32_t>(packet->GetVersion()) == 2);                                           \
 		REQUIRE(static_cast<uint32_t>(packet->GetPayloadType()) == payloadType);                             \
 		REQUIRE(packet->HasMarker() == hasMarker);                                                           \

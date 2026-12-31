@@ -12,14 +12,15 @@ namespace RTC
 	{
 	public:
 		PipeProducerStreamManager(
-		  const std::vector<RTC::RtpEncodingParameters>& consumableRtpEncodings,
+		  const std::vector<RTC::RTP::Types::RtpEncodingParameters>& consumableRtpEncodings,
 		  const RTC::ConsumerTypes::VideoLayers& preferredLayers,
 		  std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext,
-		  RTC::Media::Kind kind,
+		  RTC::RTP::Types::MediaKind kind,
 		  bool keyFrameSupported,
 		  Listener* listener,
 		  SharedInterface* shared);
 
+	public:
 		RTC::ConsumerTypes::VideoLayers GetTargetLayers() const override
 		{
 			return {};
@@ -67,8 +68,6 @@ namespace RTC
 			return true;
 		}
 
-		bool IsActive() const override;
-
 		void ProducerRtpStream(RTC::RTP::RtpStreamRecv* rtpStream, uint32_t mappedSsrc) override;
 
 		void ProducerNewRtpStream(RTC::RTP::RtpStreamRecv* rtpStream, uint32_t mappedSsrc) override;
@@ -108,11 +107,22 @@ namespace RTC
 
 		void OnResumed() override;
 
+#ifdef MS_TEST
+	public:
+#else
+	protected:
+#endif
+		bool IsActive() const override;
+
 	private:
-		// RTP streams of the Producer, keyed by mapped SSRC. Pipe forwards all of
-		// them at once, so there is no "current" one.
+		/**
+		 * RTP streams of the Producer, keyed by mapped SSRC. Pipe forwards all of
+		 * them at once, so there is no "current" one.
+		 */
 		ankerl::unordered_dense::map<uint32_t, RTC::RTP::RtpStreamRecv*> mapMappedSsrcProducerRtpStream;
-		// Per-stream sync state, keyed by mapped SSRC.
+		/**
+		 * Per-stream sync state, keyed by mapped SSRC.
+		 */
 		ankerl::unordered_dense::map<uint32_t, bool> mapMappedSsrcSyncRequired;
 	};
 } // namespace RTC

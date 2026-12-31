@@ -2,7 +2,7 @@
 #define MS_RTC_RTP_OBSERVER_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelSocket.hpp"
+#include "channel/ChannelSocket.hpp"
 #include "RTC/Producer.hpp"
 #include "RTC/RTP/Packet.hpp"
 #include "SharedInterface.hpp"
@@ -53,8 +53,9 @@ namespace RTC
 
 		virtual void ProducerResumed(RTC::Producer* producer) = 0;
 
-		/* Methods inherited from Channel::ChannelSocket::RequestHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::RequestHandler.
+
 		void HandleRequest(Channel::ChannelRequest* request) override;
 
 	protected:
@@ -63,17 +64,13 @@ namespace RTC
 		virtual void Resumed() = 0;
 
 	public:
-		// Passed by argument.
 		const std::string id;
 
 	protected:
-		// Passed by argument.
 		SharedInterface* const shared;
 
 	private:
-		// Passed by argument.
 		RTC::RtpObserver::Listener* const listener;
-		// Others.
 		bool paused{ false };
 	};
 } // namespace RTC

@@ -119,7 +119,7 @@ namespace RTC
 
 			bool HasExtendedReports() const
 			{
-				return this->extendedReports.size() > 0;
+				return !this->extendedReports.empty();
 			}
 
 			size_t GetExtendedReportsCount() const
@@ -144,6 +144,7 @@ namespace RTC
 					return nullptr;
 				}
 
+				// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 				return this->extendedReports[idx];
 			}
 
@@ -176,6 +177,8 @@ namespace RTC
 			 *   returned Extended Report block yet.
 			 * - MediaSoupTypeError - If there is no space in the buffer for given
 			 *   Extended Report block.
+			 * - MediaSoupTypeError - If the buffer of given Extended Report block
+			 *   shares memory with the position where it would be cloned.
 			 */
 			void AddExtendedReport(const ExtendedReport* extendedReport);
 
@@ -242,17 +245,20 @@ namespace RTC
 				return extendedReport;
 			}
 
-		private:
+		protected:
 			void SoftSerialize(const uint8_t* buffer) final;
 
 			XrPacket* SoftClone(const uint8_t* buffer) const final;
 
 			void SoftCloneInto(Packet* packet) const final;
 
+		private:
 			void HandleInPlaceExtendedReport(ExtendedReport* extendedReport);
 
 		private:
-			// Extended Report blocks.
+			/**
+			 * Extended Report blocks.
+			 */
 			std::vector<ExtendedReport*> extendedReports;
 		};
 	} // namespace RTCP

@@ -1,10 +1,11 @@
 #include "common.hpp"
 #include "RTC/BWE/SenderTransportCongestionController.hpp"
 #include "RTC/Consts.hpp"
+#include "RTC/RTCP/packet/CompoundPacket.hpp"
+#include "RTC/RTCP/packet/SenderReportPacket.hpp"
 #include "RTC/RTCP/packet/TransportWideCcPacket.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "Utils.hpp"
 #include "test/include/RTC/RTCP/rtcpCommon.hpp"
 #include "test/include/RTC/RTP/rtpCommon.hpp"
@@ -53,6 +54,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 			this->sentLengths.push_back(packet->GetLength());
 			this->sentSequenceNumbers.push_back(sequenceNumberValue);
+			this->sentRtpSequenceNumbers.push_back(packet->GetSequenceNumber());
 
 			// What goes on the wire has to be what we were handed, since that is what
 			// the remote endpoint will report back about.
@@ -68,6 +70,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		std::vector<int64_t> targetBitrates;
 		std::vector<size_t> sentLengths;
 		std::vector<int64_t> sentSequenceNumbers;
+		std::vector<uint16_t> sentRtpSequenceNumbers;
 		std::vector<bool> sentWithExtensions;
 	};
 
@@ -105,15 +108,17 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		packet->SetSsrc(Ssrc);
 
 		const std::vector<RTC::RTP::Packet::Extension> extensions{
-			{ RTC::RtpHeaderExtensionUri::Type::TRANSPORT_WIDE_CC_01,
-			 TransportWideCc01Id,			                                              /*len*/ 2,
-			 rtpCommon::DataBuffer                                                                                    },
-			{ RTC::RtpHeaderExtensionUri::Type::ABS_SEND_TIME,        AbsSendTimeId, /*len*/ 3, rtpCommon::DataBuffer }
+			{ RTC::RTP::Types::RtpHeaderExtensionUriType::TRANSPORT_WIDE_CC_01,
+			 TransportWideCc01Id, /*len*/ 2,
+			 rtpCommon::DataBuffer },
+			{ RTC::RTP::Types::RtpHeaderExtensionUriType::ABS_SEND_TIME,
+			 AbsSendTimeId,			 /*len*/ 3,
+			 rtpCommon::DataBuffer }
 		};
 
 		REQUIRE(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::OneByte, extensions) == true);
 
-		RTC::RTP::ExtensionMapping extensionMapping;
+		RTC::RTP::Types::ExtensionMapping extensionMapping;
 
 		extensionMapping.transportWideCc01 = TransportWideCc01Id;
 		extensionMapping.absSendTime       = AbsSendTimeId;
@@ -125,9 +130,9 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 	};
 
 	// Let the periodic work run once.
-	const auto runProcessTimer = [&nowUs, &shared, &ProcessTimerLabel]()
+	const auto runProcessTimer = [&nowUs, &shared, &ProcessTimerLabel]() -> void
 	{
-		auto* timer = shared.GetTimer(ProcessTimerLabel);
+		auto* const timer = shared.GetTimer(ProcessTimerLabel);
 
 		REQUIRE(timer);
 
@@ -167,12 +172,12 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		return feedback;
 	};
 
+	uint16_t nextRtpSequenceNumber{ 0 };
+
 	// Sends a packet every 50 ms for the given span and feeds back the arrival of
 	// each one, with an arrival that falls further and further behind by
 	// `delayPerPacketUs` on every packet, which is what a queue filling up looks
 	// like. Answers the target the loop is left at.
-	uint16_t nextRtpSequenceNumber{ 0 };
-
 	const auto transmitAndFeedBack = [&nowUs,
 	                                  &shared,
 	                                  &ProcessTimerLabel,
@@ -183,6 +188,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 	                                   int64_t runtimeMs, int64_t delayPerPacketUs) -> int64_t
 	{
 		const int64_t startUs = nowUs;
+
 		int64_t delayBuildupUs{ 0 };
 
 		while (nowUs - startUs < runtimeMs * 1000)
@@ -196,7 +202,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 			REQUIRE(sequenceNumber.has_value());
 
-			senderTransportCongestionController.OnRtpPacketSent(sequenceNumber, PayloadSize, nowUs);
+			senderTransportCongestionController.OnRtpPacketSent(sequenceNumber, packet->GetLength(), nowUs);
 
 			// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
 			const auto wideSeqNumber = static_cast<uint16_t>(sequenceNumber.value());
@@ -254,7 +260,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		burstController.SetEnableProbing(true);
 		burstController.SetNetworkAvailable(true);
 
-		auto* timer = burstShared.GetTimer("probing-scheduler-next-probe");
+		auto* const timer = burstShared.GetTimer("probing-scheduler-next-probe");
 
 		REQUIRE(timer);
 
@@ -311,6 +317,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 		runProcessTimer();
 
+		REQUIRE(!listener.targetBitrates.empty());
 		REQUIRE(listener.targetBitrates.back() == StartBitrate / 2);
 
 		// And it follows it back up, since the cap is not a ratchet.
@@ -329,6 +336,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 		runProcessTimer();
 
+		REQUIRE(!listener.targetBitrates.empty());
 		REQUIRE(listener.targetBitrates.back() == StartBitrate / 2);
 
 		senderTransportCongestionController.ReceiveEstimatedBitrate(0);
@@ -341,6 +349,8 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 	SECTION("the loss the Receiver Reports measure brings the target down")
 	{
 		runProcessTimer();
+
+		REQUIRE(!listener.targetBitrates.empty());
 
 		const int64_t targetBeforeLoss = listener.targetBitrates.back();
 
@@ -449,14 +459,14 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 		// Which is what every audio packet looks like, since the extension is only
 		// written into video ones.
-		std::unique_ptr<RTC::RTP::Packet> audioPacket(
+		const std::unique_ptr<RTC::RTP::Packet> audioPacket(
 		  RTC::RTP::Packet::Factory(rtpCommon::FactoryBuffer, sizeof(rtpCommon::FactoryBuffer)));
 
 		REQUIRE(audioPacket);
 
 		audioPacket->SetSsrc(Ssrc);
 
-		RTC::RTP::ExtensionMapping extensionMapping;
+		RTC::RTP::Types::ExtensionMapping extensionMapping;
 
 		extensionMapping.transportWideCc01 = TransportWideCc01Id;
 		extensionMapping.absSendTime       = AbsSendTimeId;
@@ -527,8 +537,10 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 	SECTION("a confirmation for a packet that was never taken note of does nothing")
 	{
+		const auto packet = buildPacket();
+
 		senderTransportCongestionController.OnRtpPacketSent(
-		  /*sequenceNumber*/ 12345, PayloadSize, nowUs);
+		  /*sequenceNumber*/ 12345, packet->GetLength(), nowUs);
 
 		runProcessTimer();
 
@@ -538,7 +550,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 
 	SECTION("nothing is probed while the probing is not allowed")
 	{
-		auto* timer = shared.GetTimer("probing-scheduler-next-probe");
+		auto* const timer = shared.GetTimer("probing-scheduler-next-probe");
 
 		REQUIRE(timer);
 
@@ -560,7 +572,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		senderTransportCongestionController.SetEnableProbing(true);
 		senderTransportCongestionController.SetNetworkAvailable(true);
 
-		auto* timer = shared.GetTimer("probing-scheduler-next-probe");
+		auto* const timer = shared.GetTimer("probing-scheduler-next-probe");
 
 		REQUIRE(timer);
 		REQUIRE(timer->IsActive());
@@ -587,7 +599,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 	{
 		senderTransportCongestionController.SetEnableProbing(true);
 
-		auto* timer = shared.GetTimer("probing-scheduler-next-probe");
+		auto* const timer = shared.GetTimer("probing-scheduler-next-probe");
 
 		REQUIRE(timer);
 		REQUIRE(timer->IsActive() == false);
@@ -602,7 +614,7 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 		senderTransportCongestionController.SetEnableProbing(true);
 		senderTransportCongestionController.SetNetworkAvailable(true);
 
-		auto* timer = shared.GetTimer("probing-scheduler-next-probe");
+		auto* const timer = shared.GetTimer("probing-scheduler-next-probe");
 
 		REQUIRE(timer);
 
@@ -631,6 +643,130 @@ SCENARIO("BWE SenderTransportCongestionController", "[bwe][sendertransportconges
 				REQUIRE(listener.sentSequenceNumbers.at(idx) == listener.sentSequenceNumbers.at(idx - 1) + 1);
 			}
 		}
+	}
+
+	SECTION("the loss of the RTP probator is measured from the report blocks about it")
+	{
+		// Nothing has been probed yet.
+		REQUIRE(
+		  senderTransportCongestionController
+		    .ReceiveProbatorRtcpReportBlock(
+		      { .ssrc = RTC::Consts::BweProbeRtpSsrc, .totalLost = 0, .extendedHighestSeq = 1000 }, nowUs)
+		    .loss.has_value() == false);
+
+		senderTransportCongestionController.SetEnableProbing(true);
+		senderTransportCongestionController.SetNetworkAvailable(true);
+
+		auto* const timer = shared.GetTimer("probing-scheduler-next-probe");
+
+		REQUIRE(timer);
+
+		while (timer->IsActive())
+		{
+			nowUs = std::max(nowUs, timer->GetExpiresAtMs() * 1000);
+
+			REQUIRE(timer->EvaluateHasExpired());
+		}
+
+		REQUIRE(listener.sentRtpSequenceNumbers.size() >= 2);
+
+		// Two of the probes are lost.
+		const auto receiverReportResult =
+		  senderTransportCongestionController.ReceiveProbatorRtcpReportBlock(
+		    { .ssrc               = RTC::Consts::BweProbeRtpSsrc,
+				  .totalLost          = 2,
+				  .extendedHighestSeq = listener.sentRtpSequenceNumbers.back() },
+		    nowUs);
+
+		REQUIRE(receiverReportResult.loss.has_value());
+
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+		const auto& lossValue = receiverReportResult.loss.value();
+
+		REQUIRE(lossValue.lostPackets == 2);
+		REQUIRE(std::cmp_equal(lossValue.expectedPackets, listener.sentRtpSequenceNumbers.size()));
+	}
+
+	SECTION("the round trip time of the RTP probator is measured from the report blocks about it")
+	{
+		const int64_t senderReportAtUs  = nowUs;
+		const uint32_t lastSenderReport = Utils::Time::NtpToCompactNtp(
+		  Utils::Time::TimeUsToNtp(senderReportAtUs + shared.GetNtpOffsetUs()));
+
+		// The remote endpoint answers the Sender Report half a second after getting
+		// it, and its report block arrives 750 ms after the Sender Report was sent.
+		const auto receiverReportResult =
+		  senderTransportCongestionController.ReceiveProbatorRtcpReportBlock(
+		    { .ssrc                       = RTC::Consts::BweProbeRtpSsrc,
+				  .lastSenderReport           = lastSenderReport,
+				  .delaySinceLastSenderReport = 0x8000 },
+		    senderReportAtUs + 750000);
+
+		REQUIRE(receiverReportResult.rttMs.has_value());
+
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+		const float rttMs = receiverReportResult.rttMs.value();
+
+		// The compact NTP representation counts in 1/65536 of a second, so the
+		// result may be off by a fraction of a millisecond.
+		REQUIRE(rttMs > 249.0F);
+		REQUIRE(rttMs < 251.0F);
+	}
+
+	SECTION("the RTP timestamp of the Sender Reports of the RTP probator never goes backwards")
+	{
+		senderTransportCongestionController.SetEnableProbing(true);
+		senderTransportCongestionController.SetNetworkAvailable(true);
+
+		auto* const timer             = shared.GetTimer("probing-scheduler-next-probe");
+		auto* const probatorRtpStream = senderTransportCongestionController.GetProbatorRtpStream();
+
+		REQUIRE(timer);
+
+		std::optional<uint32_t> lastRtpTimestamp;
+
+		// Takes a Sender Report of the RTP probator now, and checks that its RTP
+		// timestamp is not lower than the one of the previous Sender Report.
+		const auto checkSenderReport = [&nowUs, &probatorRtpStream, &lastRtpTimestamp]() -> void
+		{
+			const std::unique_ptr<RTC::RTCP::CompoundPacket> compoundPacket(
+			  RTC::RTCP::CompoundPacket::Factory(
+			    rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
+
+			REQUIRE(probatorRtpStream->AddRtcpSenderReportPacket(compoundPacket.get(), nowUs));
+
+			const auto* const report =
+			  compoundPacket->GetFirstPacketOfType<RTC::RTCP::SenderReportPacket>();
+
+			REQUIRE(report);
+
+			const uint32_t rtpTimestamp = report->GetRtpTimestamp();
+
+			if (lastRtpTimestamp.has_value())
+			{
+				REQUIRE(!Utils::Number::IsLowerThan<uint32_t>(rtpTimestamp, lastRtpTimestamp.value()));
+			}
+
+			lastRtpTimestamp = rtpTimestamp;
+		};
+
+		// Let the whole burst out, shot by shot, taking a Sender Report right
+		// before each shot but the first one, and once more after the last one.
+		while (timer->IsActive())
+		{
+			nowUs = std::max(nowUs, timer->GetExpiresAtMs() * 1000);
+
+			if (probatorRtpStream->HasRtcpSenderReport(nowUs))
+			{
+				checkSenderReport();
+			}
+
+			REQUIRE(timer->EvaluateHasExpired());
+		}
+
+		checkSenderReport();
+
+		REQUIRE(lastRtpTimestamp.has_value());
 	}
 
 	SECTION("a round trip time of less than a millisecond says nothing")

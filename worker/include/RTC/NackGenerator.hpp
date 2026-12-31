@@ -56,6 +56,13 @@ namespace RTC
 
 		~NackGenerator() override;
 
+		/**
+		 * @returns Whether this is a found nacked packet.
+		 *
+		 * @remarks
+		 * - It also returns true if packet comes via RTX and contains a sequence
+		 *   number higher than the highest seen.
+		 */
 		bool ReceivePacket(const RTC::RTP::Packet* packet, bool isRecovered);
 
 		size_t GetNackListLength() const
@@ -71,6 +78,24 @@ namespace RTC
 		bool IsNacked(uint16_t seq) const
 		{
 			return this->nackList.contains(seq) || this->requestedList.contains(seq);
+		}
+
+		/**
+		 * Whether the packet with the given sequence number was requested and
+		 * already arrived, so any copy of it that comes later is a duplicate.
+		 */
+		bool IsRequestedAndReceived(uint16_t seq) const
+		{
+			const auto it = this->requestedList.find(seq);
+
+			if (it == this->requestedList.end())
+			{
+				return false;
+			}
+
+			const auto& [requestedSeq, received] = *it;
+
+			return received;
 		}
 
 		void UpdateRttMs(int64_t rttMs);
@@ -92,26 +117,30 @@ namespace RTC
 
 		void MayRunTimer() const;
 
-		/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
 	public:
+		// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 		void OnTimer(TimerHandleInterface* timer) override;
 
 	private:
-		// Passed by argument.
 		Listener* const listener;
 		SharedInterface* const shared;
 		const int64_t sendNackDelayMs;
-		// Allocated by this.
 		const std::unique_ptr<TimerHandleInterface> timer;
-		// Others.
 		std::map<uint16_t, NackInfo, RTC::SeqManager<uint16_t>::SeqLowerThan> nackList;
 		std::set<uint16_t, RTC::SeqManager<uint16_t>::SeqLowerThan> keyFrameList;
 		std::set<uint16_t, RTC::SeqManager<uint16_t>::SeqLowerThan> recoveredList;
-		// Requested packets that are no longer pending, whether they arrived or not.
-		std::set<uint16_t, RTC::SeqManager<uint16_t>::SeqLowerThan> requestedList;
+		/**
+		 * Requested packets that are no longer pending, each one with whether it
+		 * arrived.
+		 */
+		std::map<uint16_t, bool, RTC::SeqManager<uint16_t>::SeqLowerThan> requestedList;
 		bool started{ false };
-		uint16_t lastSeq{ 0 }; // Seq number of last valid packet.
-		int64_t rttMs{ DefaultRttMs };
+		/**
+		 * Seq number of last valid packet.
+		 */
+		uint16_t lastSeq{ 0 };
+		int64_t rttMs{ NackGenerator::DefaultRttMs };
 	};
 } // namespace RTC
 

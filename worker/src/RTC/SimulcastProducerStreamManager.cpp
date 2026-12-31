@@ -5,7 +5,8 @@
 #include "Logger.hpp"
 #include "RTC/SeqManager.hpp"
 #include "Utils.hpp"
-#include <limits> // std::numeric_limits
+#include <cstdlib> // std::abs()
+#include <limits>  // std::numeric_limits
 
 namespace RTC
 {
@@ -16,10 +17,10 @@ namespace RTC
 	/* Instance methods. */
 
 	SimulcastProducerStreamManager::SimulcastProducerStreamManager(
-	  const std::vector<RTC::RtpEncodingParameters>& consumableRtpEncodings,
+	  const std::vector<RTC::RTP::Types::RtpEncodingParameters>& consumableRtpEncodings,
 	  const RTC::ConsumerTypes::VideoLayers& preferredLayers,
 	  std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext,
-	  RTC::Media::Kind kind,
+	  RTC::RTP::Types::MediaKind kind,
 	  bool keyFrameSupported,
 	  Listener* listener,
 	  SharedInterface* shared)
@@ -34,13 +35,14 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		// Build mapMappedSsrcSpatialLayer and reserve producerRtpStreams.
+		// Build `mapMappedSsrcSpatialLayer` and reserve `producerRtpStreams`.
 		for (size_t idx{ 0 }; idx < this->consumableRtpEncodings.size(); ++idx)
 		{
 			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 			const auto& encoding = this->consumableRtpEncodings[idx];
 
-			this->mapMappedSsrcSpatialLayer[encoding.ssrc] = static_cast<int16_t>(idx);
+			// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+			this->mapMappedSsrcSpatialLayer[encoding.ssrc.value()] = static_cast<int16_t>(idx);
 		}
 
 		this->producerRtpStreams.resize(this->consumableRtpEncodings.size(), nullptr);
@@ -91,21 +93,16 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		// clang-format off
 		return (
-			this->listener->IsActive() &&
-			std::ranges::any_of(
-				this->producerRtpStreams,
-				[](const RTC::RTP::RtpStreamRecv* rtpStream) -> bool
-				{
-					return (
-						rtpStream != nullptr &&
-						(rtpStream->GetScore() > 0 || !rtpStream->HasRtpInactivityCheckEnabled())
-					);
-				}
-			)
-		);
-		// clang-format on
+		  this->listener->IsActive() &&
+		  std::ranges::any_of(
+		    this->producerRtpStreams,
+		    [](const RTC::RTP::RtpStreamRecv* rtpStream) -> bool
+		    {
+			    return (
+			      rtpStream != nullptr &&
+			      (rtpStream->GetScore() > 0 || !rtpStream->HasRtpInactivityCheckEnabled()));
+		    }));
 	}
 
 	void SimulcastProducerStreamManager::ProducerRtpStream(
@@ -145,7 +142,7 @@ namespace RTC
 			MayChangeLayers();
 
 			// If this stream is the target spatial layer and we are still waiting
-			// for a key frame (i.e. the previous RequestKeyFrameForTargetSpatialLayer
+			// for a key frame (i.e. the previous `RequestKeyFrameForTargetSpatialLayer()`
 			// call was a no-op because the stream wasn't set yet), request it now.
 			if (
 			  spatialLayer == this->targetLayers.spatial &&
@@ -161,7 +158,7 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		const auto* producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
+		const auto* const producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
 
 		// If the RTP timestamp reference stream dies while another spatial layer is
 		// being sent, take the latter as reference with the offset it is being sent
@@ -194,7 +191,7 @@ namespace RTC
 
 				UpdateTargetLayers(-1, -1);
 			}
-			// Just check target layers if the stream has died or reborned.
+			// Just check target layers if the stream has died or is reborn.
 			else if (score == 0 || previousScore == 0)
 			{
 				MayChangeLayers();
@@ -262,7 +259,7 @@ namespace RTC
 
 		// Whether a usable spatial layer has been found, in which case we must not
 		// go above the preferred spatial layer. Same criteria as in
-		// RecalculateTargetLayers(), so both take the same decision no matter the
+		// `RecalculateTargetLayers()`, so both take the same decision no matter the
 		// bitrate of the layer.
 		bool usableSpatialLayerFound{ false };
 
@@ -315,7 +312,7 @@ namespace RTC
 				// costs its temporal layers up to this one and nothing else.
 				const RTC::BWE::BitrateAllocator::Candidate::BitrateOption option{
 					.bitrate = producerRtpStream->GetCumulativeTemporalLayerBitrate(nowMs, 0, temporalLayer),
-					.layers  = { spatialLayer, temporalLayer }
+					.layers  = { .spatial = spatialLayer, .temporal = temporalLayer }
 				};
 
 				// Lowering the frame rate is only on offer within the lowest usable
@@ -451,10 +448,11 @@ namespace RTC
 		// drop it.
 		else if (spatialLayer != this->currentSpatialLayer)
 		{
+			result.type = RtpPacketProcessResult::Type::SILENT_DROP;
+
 #ifdef MS_RTC_LOGGER_RTP
 			packet->logger.Discarded(RTC::RtcLogger::RtpPacket::DiscardReason::SPATIAL_LAYER_MISMATCH);
 #endif
-			result.type = RtpPacketProcessResult::Type::SILENT_DROP;
 
 			return result;
 		}
@@ -523,7 +521,7 @@ namespace RTC
 				// NOTE: The stream of the spatial layer of this packet, which is not always
 				// the one of the target spatial layer. A resync may be pending for the
 				// current spatial layer while the target one is a different one.
-				const auto* producerRtpStream = this->producerRtpStreams.at(spatialLayer);
+				const auto* const producerRtpStream = this->producerRtpStreams.at(spatialLayer);
 				const auto alignedTsOffset = GetTimestampOffset(producerRtpStream, packet->GetTimestamp());
 
 				if (alignedTsOffset.has_value())
@@ -679,11 +677,12 @@ namespace RTC
 			// one RTP sequence number.
 			// https://github.com/versatica/mediasoup/issues/408
 			result.isSyncPacket = true;
-			result.syncSeqValue = packet->GetSequenceNumber() - (lastSentPacketHasMarker ? 1 : 2);
+			result.syncSeqValue =
+			  static_cast<uint16_t>(packet->GetSequenceNumber() - (lastSentPacketHasMarker ? 1 : 2));
 			result.shouldSyncEncodingContext = true;
 
-			// Sync the encoding context now, before ProcessPayload runs below.
-			// This must happen before ProcessPayload so the codec handler resets
+			// Sync the encoding context now, before `ProcessPayload()` runs below.
+			// This must happen before `ProcessPayload()` so the codec handler resets
 			// its state before processing the first (key frame) packet.
 			if (this->encodingContext)
 			{
@@ -711,13 +710,14 @@ namespace RTC
 			}
 			else if (
 			  SeqManager<uint16_t>::IsSeqHigherThan(
-			    packet->GetSequenceNumber(), this->snReferenceSpatialLayer + MaxSequenceNumberGap))
+			    packet->GetSequenceNumber(),
+			    static_cast<uint16_t>(this->snReferenceSpatialLayer + MaxSequenceNumberGap)))
 			{
 				this->checkingForOldPacketsInSpatialLayer = false;
 			}
 		}
 
-		// Preserve the original marker bit. ProcessPayload may update it.
+		// Preserve the original marker bit. `ProcessPayload()` may update it.
 		bool marker{ packet->HasMarker() };
 
 		if (shouldSwitchCurrentSpatialLayer)
@@ -797,16 +797,16 @@ namespace RTC
 
 		if (producerTargetRtpStream)
 		{
-			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-			const auto mappedSsrc = this->consumableRtpEncodings[this->targetLayers.spatial].ssrc;
+			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, bugprone-unchecked-optional-access)
+			const auto mappedSsrc = this->consumableRtpEncodings[this->targetLayers.spatial].ssrc.value();
 
 			this->listener->OnProducerStreamManagerKeyFrameRequested(mappedSsrc);
 		}
 
 		if (producerCurrentRtpStream && producerCurrentRtpStream != producerTargetRtpStream)
 		{
-			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-			const auto mappedSsrc = this->consumableRtpEncodings[this->currentSpatialLayer].ssrc;
+			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, bugprone-unchecked-optional-access)
+			const auto mappedSsrc = this->consumableRtpEncodings[this->currentSpatialLayer].ssrc.value();
 
 			this->listener->OnProducerStreamManagerKeyFrameRequested(mappedSsrc);
 		}
@@ -823,8 +823,8 @@ namespace RTC
 			return;
 		}
 
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-		const auto mappedSsrc = this->consumableRtpEncodings[this->targetLayers.spatial].ssrc;
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, bugprone-unchecked-optional-access)
+		const auto mappedSsrc = this->consumableRtpEncodings[this->targetLayers.spatial].ssrc.value();
 
 		this->listener->OnProducerStreamManagerKeyFrameRequested(mappedSsrc);
 	}
@@ -840,8 +840,8 @@ namespace RTC
 			return;
 		}
 
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-		const auto mappedSsrc = this->consumableRtpEncodings[this->currentSpatialLayer].ssrc;
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, bugprone-unchecked-optional-access)
+		const auto mappedSsrc = this->consumableRtpEncodings[this->currentSpatialLayer].ssrc.value();
 
 		this->listener->OnProducerStreamManagerKeyFrameRequested(mappedSsrc);
 	}
@@ -920,9 +920,9 @@ namespace RTC
 
 		for (size_t sIdx{ 0 }; sIdx < this->producerRtpStreams.size(); ++sIdx)
 		{
-			const auto spatialLayer       = static_cast<int16_t>(sIdx);
-			const auto* producerRtpStream = this->producerRtpStreams.at(sIdx);
-			const auto producerScore      = producerRtpStream ? producerRtpStream->GetScore() : 0;
+			const auto spatialLayer             = static_cast<int16_t>(sIdx);
+			const auto* const producerRtpStream = this->producerRtpStreams.at(sIdx);
+			const auto producerScore            = producerRtpStream ? producerRtpStream->GetScore() : 0;
 
 			// Ignore spatial layers for non existing Producer streams or for those
 			// with score 0.
@@ -959,8 +959,7 @@ namespace RTC
 			// ones this stream has. The Producer stream and the encoding context are
 			// told apart because they come from different RTP parameters, the
 			// Producer ones and the Consumer ones, and nothing here makes them agree.
-			const auto* producerRtpStream = this->producerRtpStreams.at(newTargetLayers.spatial);
-
+			const auto* const producerRtpStream = this->producerRtpStreams.at(newTargetLayers.spatial);
 			const auto temporalLayers =
 			  std::min(producerRtpStream->GetTemporalLayers(), this->encodingContext->GetTemporalLayers());
 
@@ -1050,7 +1049,7 @@ namespace RTC
 			return true;
 		}
 
-		const auto* producerRtpStream = this->producerRtpStreams.at(spatialLayer);
+		const auto* const producerRtpStream = this->producerRtpStreams.at(spatialLayer);
 
 		return (
 		  GetTimestampOffset(producerRtpStream, producerRtpStream->GetMaxPacketTs()).has_value() ||
@@ -1074,7 +1073,7 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		const auto* producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
+		const auto* const producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
 
 		if (!producerTsReferenceRtpStream)
 		{
@@ -1089,7 +1088,7 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		const auto* producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
+		const auto* const producerTsReferenceRtpStream = GetProducerTsReferenceRtpStream();
 
 		if (!producerTsReferenceRtpStream)
 		{
@@ -1117,8 +1116,17 @@ namespace RTC
 			return std::nullopt;
 		}
 
-		const int64_t diffUs = captureAtUs.value() - tsReferenceCaptureAtUs.value();
-		const int64_t diffTs = (diffUs * producerRtpStream->GetClockRate()) / 1000000;
+		const int64_t diffUs    = captureAtUs.value() - tsReferenceCaptureAtUs.value();
+		const int64_t clockRate = producerRtpStream->GetClockRate();
+
+		// Capture instants this far apart cannot be told in RTP timestamp units, so
+		// these layers cannot be aligned.
+		if (std::abs(diffUs) > std::numeric_limits<int64_t>::max() / clockRate)
+		{
+			return std::nullopt;
+		}
+
+		const int64_t diffTs = (diffUs * clockRate) / 1000000;
 		const uint32_t newTs = ts - diffTs;
 
 		return newTs - tsReferenceTs;

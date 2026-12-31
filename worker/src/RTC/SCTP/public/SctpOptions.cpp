@@ -3,7 +3,6 @@
 
 #include "RTC/SCTP/public/SctpOptions.hpp"
 #include "Logger.hpp"
-#include "RTC/SCTP/packet/parameters/ZeroChecksumAcceptableParameter.hpp"
 #include <string>
 
 namespace RTC
@@ -15,6 +14,10 @@ namespace RTC
 		void SctpOptions::Dump(int indentation) const
 		{
 			MS_TRACE();
+
+			const auto zeroChecksumAlternateErrorDetectionMethodStringView =
+			  ZeroChecksumAcceptableParameter::AlternateErrorDetectionMethodToString(
+			    this->zeroChecksumAlternateErrorDetectionMethod);
 
 			MS_DUMP_CLEAN(indentation, "<SCTP::SctpOptions>");
 			MS_DUMP_CLEAN(indentation, "  source port: %" PRIu16, this->sourcePort);
@@ -28,6 +31,7 @@ namespace RTC
 			MS_DUMP_CLEAN(indentation, "  max send buffer size: %zu", this->maxSendBufferSize);
 			MS_DUMP_CLEAN(indentation, "  per stream send queue limit: %zu", this->perStreamSendQueueLimit);
 			MS_DUMP_CLEAN(indentation, "  max receive message size: %zu", this->maxReceiveMessageSize);
+			MS_DUMP_CLEAN(indentation, "  max message overhead: %zu", this->maxMessageOverhead);
 			MS_DUMP_CLEAN(indentation, "  max receiver window size: %zu", this->maxReceiverWindowBufferSize);
 			MS_DUMP_CLEAN(
 			  indentation,
@@ -84,11 +88,10 @@ namespace RTC
 			  this->heartbeatIntervalIncludeRtt ? "yes" : "no");
 			MS_DUMP_CLEAN(
 			  indentation,
-			  "  zero checksum alternate error detection method: 0x%08" PRIX32 " (%s)",
+			  "  zero checksum alternate error detection method: 0x%08" PRIX32 " (%.*s)",
 			  static_cast<uint32_t>(this->zeroChecksumAlternateErrorDetectionMethod),
-			  ZeroChecksumAcceptableParameter::AlternateErrorDetectionMethodToString(
-			    this->zeroChecksumAlternateErrorDetectionMethod)
-			    .c_str());
+			  static_cast<int>(zeroChecksumAlternateErrorDetectionMethodStringView.size()),
+			  zeroChecksumAlternateErrorDetectionMethodStringView.data());
 			MS_DUMP_CLEAN(
 			  indentation,
 			  "  require authenticated cookie: %s",

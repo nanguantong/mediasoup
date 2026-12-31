@@ -4,6 +4,8 @@
 #include "RTC/BWE/SenderTransportCongestionController.hpp"
 #include "Logger.hpp"
 #include "RTC/BWE/BitrateUtils.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
+#include <string>
 
 namespace RTC
 {
@@ -25,14 +27,16 @@ namespace RTC
 		/* Static methods. */
 
 		/**
-		 * What is holding the target back, which is what tells the probe controller
-		 * whether a probe would make any sense right now.
+		 * What is holding the target back. The probe controller decides with it
+		 * whether a probe makes sense right now.
 		 */
 		static ProbeController::BandwidthLimitedCause getBandwidthLimitedCause(
 		  LossBasedController::State lossBasedState,
 		  bool isRttAboveLimit,
 		  Types::BandwidthUsage bandwidthUsage)
 		{
+			MS_TRACE();
+
 			if (bandwidthUsage == Types::BandwidthUsage::OVERUSING || bandwidthUsage == Types::BandwidthUsage::UNDERUSING)
 			{
 				return ProbeController::BandwidthLimitedCause::DELAY_BASED_LIMITED_DELAY_INCREASED;
@@ -66,6 +70,22 @@ namespace RTC
 			}
 		}
 
+		/**
+		 * Parameters of the stream the probing packets are sent on.
+		 */
+		static RTC::RTP::RtpStream::Params getProbatorRtpStreamParams()
+		{
+			MS_TRACE();
+
+			return RTC::RTP::RtpStream::Params{ .ssrc        = RTC::Consts::BweProbeRtpSsrc,
+			                                    .payloadType = RTC::Consts::BweProbeRtpPayloadType,
+			                                    .mimeType    = RTC::RTP::Types::RtpCodecMimeType(
+				                                    RTC::RTP::Types::MediaKind::VIDEO,
+				                                    RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+			                                    .clockRate = RTC::Consts::BweProbeRtpClockRate,
+			                                    .cname     = std::string(RTC::Consts::BweProbeRtpCname) };
+		}
+
 		/* Instance methods. */
 
 		SenderTransportCongestionController::SenderTransportCongestionController(
@@ -82,12 +102,13 @@ namespace RTC
 		    // against a figure from long ago.
 		    probeController({ .enablePeriodicAlrProbing = true }),
 		    probingScheduler(this, shared),
-		    startBitrate(options.startBitrate)
+		    probatorRtpStream(
+		      this, shared, getProbatorRtpStreamParams(), std::string(RTC::Consts::BweProbeRtpMid)),
+		    minBitrate(options.minBitrate),
+		    startBitrate(options.startBitrate),
+		    maxBitrate(options.maxBitrate)
 		{
 			MS_TRACE();
-
-			this->minBitrate = options.minBitrate;
-			this->maxBitrate = options.maxBitrate;
 
 			ResetConstraints(this->shared->GetTimeUs(), /*applyStartBitrate*/ true);
 
@@ -148,7 +169,7 @@ namespace RTC
 		}
 
 		void SenderTransportCongestionController::OnRtpPacketSent(
-		  std::optional<int64_t> sequenceNumber, size_t size, int64_t sentAtUs)
+		  std::optional<int64_t> sequenceNumber, size_t packetLength, int64_t sentAtUs)
 		{
 			MS_TRACE();
 
@@ -156,7 +177,8 @@ namespace RTC
 			// bytes are attributed to the next one that does carry a sequence number.
 			if (!sequenceNumber.has_value())
 			{
-				this->sendPacketHistory.ProcessSentUntrackedPacket(size + this->packetOverhead, sentAtUs);
+				this->sendPacketHistory.ProcessSentUntrackedPacket(
+				  packetLength + this->packetOverhead, sentAtUs);
 
 				return;
 			}
@@ -354,6 +376,14 @@ namespace RTC
 			  lostPackets, expectedPackets, this->shared->GetTimeUs());
 		}
 
+		RTC::RTP::RtpStreamSend::ReceiverReportResult SenderTransportCongestionController::ReceiveProbatorRtcpReportBlock(
+		  const RTC::RTCP::AnyReportPacket::ReportBlock& reportBlock, int64_t receivedAtUs)
+		{
+			MS_TRACE();
+
+			return this->probatorRtpStream.ReceiveRtcpReportBlock(reportBlock, receivedAtUs);
+		}
+
 		void SenderTransportCongestionController::ReceiveEstimatedBitrate(int64_t bitrate)
 		{
 			MS_TRACE();
@@ -414,13 +444,6 @@ namespace RTC
 			this->probingScheduler.SetPacketOverhead(packetOverhead);
 		}
 
-		int64_t SenderTransportCongestionController::GetAvailableBitrate() const
-		{
-			MS_TRACE();
-
-			return this->targetRateController.GetTargetBitrate();
-		}
-
 		void SenderTransportCongestionController::OnProbingSchedulerSendRtpPacket(
 		  ProbingScheduler* /*probingScheduler*/,
 		  RTC::RTP::Packet* packet,
@@ -433,11 +456,25 @@ namespace RTC
 			// previous one carried.
 			const auto sequenceNumber = AddRtpPacket(packet, RtpPacketToBeSentOptions{}, probeCluster);
 
+			this->probatorRtpStream.ReceivePacket(packet);
+
 			// A packet without a sequence number was not taken note of, so there is
 			// nothing to be reported back about it and only its bytes count. Whether
 			// a burst is worth emitting at all is not decided here.
 			this->listener->OnSenderTransportCongestionControllerSendRtpProbePacket(
 			  this, packet, sequenceNumber);
+		}
+
+		void SenderTransportCongestionController::OnRtpStreamScore(
+		  RTC::RTP::RtpStream* /*rtpStream*/, uint8_t /*score*/, uint8_t /*previousScore*/)
+		{
+			MS_TRACE();
+		}
+
+		void SenderTransportCongestionController::OnRtpStreamRetransmitRtpPacket(
+		  RTC::RTP::RtpStreamSend* /*rtpStream*/, RTC::RTP::Packet* /*packet*/)
+		{
+			MS_TRACE();
 		}
 
 		void SenderTransportCongestionController::OnTimer(TimerHandleInterface* timer)

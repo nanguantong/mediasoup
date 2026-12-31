@@ -17,7 +17,7 @@ namespace RTC
 			virtual ~Listener() = default;
 
 		public:
-			virtual void OnKeyFrameRequestTimeout(PendingKeyFrameInfo* keyFrameRequestInfo) = 0;
+			virtual void OnKeyFrameRequestTimeout(PendingKeyFrameInfo* pendingKeyFrameInfo) = 0;
 		};
 
 	public:
@@ -42,8 +42,9 @@ namespace RTC
 			this->timer->Restart();
 		}
 
-		/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
 	public:
+		// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 		void OnTimer(TimerHandleInterface* timer) override;
 
 	private:
@@ -82,8 +83,9 @@ namespace RTC
 
 		void SetKeyFrameRequested(bool keyFrameRequested);
 
-		/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
 	public:
+		// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 		void OnTimer(TimerHandleInterface* timer) override;
 
 	private:
@@ -117,18 +119,23 @@ namespace RTC
 
 		void KeyFrameReceived(uint32_t ssrc);
 
-		/* Pure virtual methods inherited from PendingKeyFrameInfo::Listener. */
 	public:
+		// Pure virtual methods inherited from PendingKeyFrameInfo::Listener.
+
 		void OnKeyFrameRequestTimeout(PendingKeyFrameInfo* pendingKeyFrameInfo) override;
 
-		/* Pure virtual methods inherited from KeyFrameRequestDelayer::Listener. */
 	public:
+		// Pure virtual methods inherited from KeyFrameRequestDelayer::Listener.
+
 		void OnKeyFrameDelayTimeout(KeyFrameRequestDelayer* keyFrameRequestDelayer) override;
 
 	private:
 		Listener* const listener;
 		SharedInterface* const shared;
-		const int64_t keyFrameRequestDelayMs; // 0 means disabled.
+		/**
+		 * 0 means disabled.
+		 */
+		const int64_t keyFrameRequestDelayMs;
 		ankerl::unordered_dense::map<uint32_t, std::unique_ptr<PendingKeyFrameInfo>> mapSsrcPendingKeyFrameInfo;
 		ankerl::unordered_dense::map<uint32_t, std::unique_ptr<KeyFrameRequestDelayer>>
 		  mapSsrcKeyFrameRequestDelayer;

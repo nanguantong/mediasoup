@@ -41,51 +41,7 @@ namespace RTC
 {
 	namespace SCTP
 	{
-		/* Class variables. */
-
-		// clang-format off
-		// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-		const ankerl::unordered_dense::map<Chunk::ChunkType, std::string> Chunk::ChunkType2String =
-		{
-			{ Chunk::ChunkType::DATA,              "DATA"              },
-			{ Chunk::ChunkType::INIT,              "INIT"              },
-			{ Chunk::ChunkType::INIT_ACK,          "INIT-ACK"          },
-			{ Chunk::ChunkType::SACK,              "SACK"              },
-			{ Chunk::ChunkType::HEARTBEAT_REQUEST, "HEARTBEAT-REQUEST" },
-			{ Chunk::ChunkType::HEARTBEAT_ACK,     "HEARTBEAT-ACK"     },
-			{ Chunk::ChunkType::ABORT,             "ABORT"             },
-			{ Chunk::ChunkType::SHUTDOWN,          "SHUTDOWN"          },
-			{ Chunk::ChunkType::SHUTDOWN_ACK,      "SHUTDOWN-ACK"      },
-			{ Chunk::ChunkType::OPERATION_ERROR,   "OPERATION-ERROR"   },
-			{ Chunk::ChunkType::COOKIE_ECHO,       "COOKIE-ECHO"       },
-			{ Chunk::ChunkType::COOKIE_ACK,        "COOKIE-ACK"        },
-			{ Chunk::ChunkType::SHUTDOWN_COMPLETE, "SHUTDOWN-COMPLETE" },
-			{ Chunk::ChunkType::FORWARD_TSN,       "FORWARD-TSN"       },
-			{ Chunk::ChunkType::RE_CONFIG,         "RE-CONFIG"         },
-			{ Chunk::ChunkType::I_DATA,            "I-DATA"            },
-			{ Chunk::ChunkType::I_FORWARD_TSN,     "I-FORWARD-TSN"     }
-		};
-		// clang-format on
-
 		/* Class methods. */
-
-		const std::string& Chunk::ChunkTypeToString(ChunkType chunkType)
-		{
-			MS_TRACE();
-
-			static const std::string Unknown("UNKNOWN");
-
-			const auto it = Chunk::ChunkType2String.find(chunkType);
-
-			if (it == Chunk::ChunkType2String.end())
-			{
-				return Unknown;
-			}
-
-			const std::string& chunkTypeString = it->second;
-
-			return chunkTypeString;
-		}
 
 		bool Chunk::IsChunk(
 		  const uint8_t* buffer,
@@ -117,7 +73,7 @@ namespace RTC
 		{
 			MS_TRACE();
 
-			// NOTE: Here we cannot check CanHaveParameters() or CanHaveErrorCauses()
+			// NOTE: Here we cannot check `CanHaveParameters()` or `CanHaveErrorCauses()`
 			// because this is the destructor of chunk so the subclass has been
 			// already destroyed (its destructor runs first).
 
@@ -136,7 +92,7 @@ namespace RTC
 		{
 			MS_TRACE();
 
-			const auto* previousBuffer = GetBuffer();
+			const auto* const previousBuffer = GetBuffer();
 
 			// Invoke the parent method to copy the whole buffer.
 			Serializable::Serialize(buffer, bufferLength);
@@ -169,15 +125,30 @@ namespace RTC
 			AssertCanHaveParameters();
 			AssertDoesNotNeedConsolidation();
 
-			const size_t previousLength = GetLength();
+			const size_t previousLength        = GetLength();
+			const uint16_t previousLengthField = GetLengthField();
 
 			// This will update the total length and length field of the chunk.
 			// NOTE: It may throw.
 			AddItem(parameter);
 
-			// Let's append the parameter at the end of existing parameters.
-			auto* const clonedParameter =
-			  parameter->Clone(const_cast<uint8_t*>(GetBuffer()) + previousLength, parameter->GetLength());
+			Parameter* clonedParameter{ nullptr };
+
+			try
+			{
+				// Let's append the parameter at the end of existing parameters.
+				// NOTE: It may throw if the buffer of the given parameter shares memory
+				// with the position where it would be cloned.
+				clonedParameter = parameter->Clone(
+				  const_cast<uint8_t*>(GetBuffer()) + previousLength, parameter->GetLength());
+			}
+			catch (const MediaSoupError&)
+			{
+				// Rollback.
+				UndoAddItem(previousLength, previousLengthField);
+
+				throw;
+			}
 
 			// Add the parameter to the list.
 			this->parameters.push_back(clonedParameter);
@@ -190,15 +161,30 @@ namespace RTC
 			AssertCanHaveErrorCauses();
 			AssertDoesNotNeedConsolidation();
 
-			const size_t previousLength = GetLength();
+			const size_t previousLength        = GetLength();
+			const uint16_t previousLengthField = GetLengthField();
 
 			// This will update the total length and length field of the chunk.
 			// NOTE: It may throw.
 			AddItem(errorCause);
 
-			// Let's append the error cause at the end of existing error causes.
-			auto* const clonedErrorCause = errorCause->Clone(
-			  const_cast<uint8_t*>(GetBuffer()) + previousLength, errorCause->GetLength());
+			ErrorCause* clonedErrorCause{ nullptr };
+
+			try
+			{
+				// Let's append the error cause at the end of existing error causes.
+				// NOTE: It may throw if the buffer of the given error cause shares
+				// memory with the position where it would be cloned.
+				clonedErrorCause = errorCause->Clone(
+				  const_cast<uint8_t*>(GetBuffer()) + previousLength, errorCause->GetLength());
+			}
+			catch (const MediaSoupError&)
+			{
+				// Rollback.
+				UndoAddItem(previousLength, previousLengthField);
+
+				throw;
+			}
 
 			// Add the error cause to the list.
 			this->errorCauses.push_back(clonedErrorCause);
@@ -208,11 +194,14 @@ namespace RTC
 		{
 			MS_TRACE();
 
+			const auto typeStringView = Chunk::ChunkTypeToString(GetType());
+
 			MS_DUMP_CLEAN(
 			  indentation,
-			  "  type: %" PRIu8 " (%s) (unknown: %s)",
+			  "  type: %" PRIu8 " (%.*s) (unknown: %s)",
 			  static_cast<uint8_t>(GetType()),
-			  Chunk::ChunkTypeToString(GetType()).c_str(),
+			  static_cast<int>(typeStringView.size()),
+			  typeStringView.data(),
 			  HasUnknownType() ? "yes" : "no");
 			MS_DUMP_CLEAN(
 			  indentation, "  flags: " MS_UINT8_TO_BINARY_PATTERN, MS_UINT8_TO_BINARY(GetFlags()));
@@ -255,7 +244,7 @@ namespace RTC
 		{
 			MS_TRACE();
 
-			const auto* previousBuffer = GetBuffer();
+			const auto* const previousBuffer = GetBuffer();
 
 			SetBuffer(const_cast<uint8_t*>(buffer));
 
@@ -291,7 +280,7 @@ namespace RTC
 				{
 					const size_t offset = parameter->GetBuffer() - GetBuffer();
 
-					auto* softClonedParameter = parameter->SoftClone(chunk->GetBuffer() + offset);
+					auto* const softClonedParameter = parameter->SoftClone(chunk->GetBuffer() + offset);
 
 					chunk->parameters.push_back(softClonedParameter);
 				}
@@ -304,13 +293,13 @@ namespace RTC
 				{
 					const size_t offset = errorCause->GetBuffer() - GetBuffer();
 
-					auto* softClonedErrorCause = errorCause->SoftClone(chunk->GetBuffer() + offset);
+					auto* const softClonedErrorCause = errorCause->SoftClone(chunk->GetBuffer() + offset);
 
 					chunk->errorCauses.push_back(softClonedErrorCause);
 				}
 			}
 
-			// Need to manually set Serializable length.
+			// Need to manually set `Serializable` length.
 			chunk->SetLength(GetLength());
 		}
 
@@ -330,8 +319,8 @@ namespace RTC
 			AssertCanHaveParameters();
 
 			// Here we assume that the chunk buffer has been validated and
-			// GetLength() returns the fixed minimum length of the specific chunk
-			// subclass, so GetBuffer() + GetLength() points to the beginning of the
+			// `GetLength()` returns the fixed minimum length of the specific chunk
+			// subclass, so `GetBuffer() + GetLength()` points to the beginning of the
 			// potential parameters. And of course we assume that a chunk cannot have
 			// both parameters and error causes.
 			const auto* ptr = GetBuffer() + GetLength();
@@ -339,12 +328,12 @@ namespace RTC
 			// Here we assume that the chunk has been validated so length field is
 			// reliable. We want to be ready for length field to include or not the
 			// possible padding of the last parameter (as per RFC recommendation). In
-			// fact, we rely on parameter->GetLength() while parsing the buffer so we
-			// want to provide each Parameter::ParseStrict() call with a 4-bytes
+			// fact, we rely on `parameter->GetLength()` while parsing the buffer so
+			// we want to provide each `Parameter::ParseStrict()` call with a 4-bytes
 			// padded buffer length.
-			// NOTE: We must cast to size_t, otherwise a length field value of 65533
+			// NOTE: We must cast to `size_t`, otherwise a length field value of 65533
 			// or more would generate a padded length of 0 bytes.
-			const auto* end = GetBuffer() + Utils::Byte::PadTo4Bytes(size_t{ GetLengthField() });
+			const auto* const end = GetBuffer() + Utils::Byte::PadTo4Bytes(size_t{ GetLengthField() });
 
 			while (ptr < end)
 			{
@@ -538,22 +527,22 @@ namespace RTC
 
 			AssertCanHaveErrorCauses();
 
-			// Here we assume that the chunk buffer has been validated and GetLength()
-			// returns the fixed minimum length of the specific chunk subclass, so
-			// GetBuffer() + GetLength() points to the beginning of the potential
-			// error causes. And of course we assume that a chunk cannot have both
-			// parameters and error causes.
+			// Here we assume that the chunk buffer has been validated and
+			// `GetLength()` returns the fixed minimum length of the specific chunk
+			// subclass, so `GetBuffer() + GetLength()` points to the beginning of the
+			// potential error causes. And of course we assume that a chunk cannot
+			// have both parameters and error causes.
 			const auto* ptr = GetBuffer() + GetLength();
 
 			// Here we assume that the chunk has been validated so length field is
 			// reliable. We want to be ready for length field to include or not the
-			// possible padding of the last error cause (as per RFCrecommendation).
-			// In fact, we rely on errorCause->GetLength() while parsing the buffer
-			// so we want to provide each ErrorCause::ParseStrict() call with a
+			// possible padding of the last error cause (as per RFC recommendation).
+			// In fact, we rely on `errorCause->GetLength()` while parsing the buffer
+			// so we want to provide each `ErrorCause::ParseStrict()` call with a
 			// 4-bytes padded buffer length.
-			// NOTE: We must cast to size_t, otherwise a length field value of 65533
+			// NOTE: We must cast to `size_t`, otherwise a length field value of 65533
 			// or more would generate a padded length of 0 bytes.
-			const auto* end = GetBuffer() + Utils::Byte::PadTo4Bytes(size_t{ GetLengthField() });
+			const auto* const end = GetBuffer() + Utils::Byte::PadTo4Bytes(size_t{ GetLengthField() });
 
 			while (ptr < end)
 			{

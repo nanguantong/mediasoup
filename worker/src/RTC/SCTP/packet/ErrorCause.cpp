@@ -9,47 +9,7 @@ namespace RTC
 {
 	namespace SCTP
 	{
-		/* Class variables. */
-
-		// clang-format off
-		// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-		const ankerl::unordered_dense::map<ErrorCause::ErrorCauseCode, std::string> ErrorCause::ErrorCauseCode2String =
-		{
-			{ ErrorCause::ErrorCauseCode::INVALID_STREAM_IDENTIFIER,                    "INVALID-STREAM-IDENTIFIER"                    },
-			{ ErrorCause::ErrorCauseCode::MISSING_MANDATORY_PARAMETER,                  "MISSING-MANDATORY-PARAMETER"                  },
-			{ ErrorCause::ErrorCauseCode::STALE_COOKIE,                                 "STALE-COOKIE"                                 },
-			{ ErrorCause::ErrorCauseCode::OUT_OF_RESOURCE,                              "OUT-OF-RESOURCE"                              },
-			{ ErrorCause::ErrorCauseCode::UNRESOLVABLE_ADDRESS,                         "UNRESOLVABLE-ADDRESS"                         },
-			{ ErrorCause::ErrorCauseCode::UNRECOGNIZED_CHUNK_TYPE,                      "UNRECOGNIZED-CHUNK-TYPE"                      },
-			{ ErrorCause::ErrorCauseCode::INVALID_MANDATORY_PARAMETER,                  "INVALID-MANDATORY-PARAMETER"                  },
-			{ ErrorCause::ErrorCauseCode::UNRECOGNIZED_PARAMETERS,                      "UNRECOGNIZED-PARAMETERS"                      },
-			{ ErrorCause::ErrorCauseCode::NO_USER_DATA,                                 "NO-USER-DATA"                                 },
-			{ ErrorCause::ErrorCauseCode::COOKIE_RECEIVED_WHILE_SHUTTING_DOWN,          "COOKIE-RECEIVED-WHILE-SHUTTING-DOWN"          },
-			{ ErrorCause::ErrorCauseCode::RESTART_OF_AN_ASSOCIATION_WITH_NEW_ADDRESSES, "RESTART-OF-AN-ASSOCIATION-WITH-NEW-ADDRESSES" },
-			{ ErrorCause::ErrorCauseCode::USER_INITIATED_ABORT,                         "USER-INITIATED-ABORT"                         },
-			{ ErrorCause::ErrorCauseCode::PROTOCOL_VIOLATION,                           "PROTOCOL-VIOLATION"                           }
-		};
-		// clang-format on
-
 		/* Class methods. */
-
-		const std::string& ErrorCause::ErrorCauseCodeToString(ErrorCauseCode causeCode)
-		{
-			MS_TRACE();
-
-			static const std::string Unknown("UNKNOWN");
-
-			const auto it = ErrorCause::ErrorCauseCode2String.find(causeCode);
-
-			if (it == ErrorCause::ErrorCauseCode2String.end())
-			{
-				return Unknown;
-			}
-
-			const std::string& causeCodeString = it->second;
-
-			return causeCodeString;
-		}
 
 		bool ErrorCause::IsErrorCause(
 		  const uint8_t* buffer,
@@ -82,23 +42,18 @@ namespace RTC
 			MS_TRACE();
 		}
 
-		void ErrorCause::SoftCloneInto(ErrorCause* errorCause) const
-		{
-			MS_TRACE();
-
-			// Need to manually set Serializable length.
-			errorCause->SetLength(GetLength());
-		}
-
 		void ErrorCause::DumpCommon(int indentation) const
 		{
 			MS_TRACE();
 
+			const auto codeStringView = ErrorCause::ErrorCauseCodeToString(GetCode());
+
 			MS_DUMP_CLEAN(
 			  indentation,
-			  "  code: %" PRIu16 " (%s) (unknown: %s)",
+			  "  code: %" PRIu16 " (%.*s) (unknown: %s)",
 			  static_cast<uint16_t>(GetCode()),
-			  ErrorCause::ErrorCauseCodeToString(GetCode()).c_str(),
+			  static_cast<int>(codeStringView.size()),
+			  codeStringView.data(),
 			  HasUnknownCode() ? "yes" : "no");
 			TLV::DumpCommon(indentation);
 		}
@@ -108,6 +63,14 @@ namespace RTC
 			MS_TRACE();
 
 			SetBuffer(const_cast<uint8_t*>(buffer));
+		}
+
+		void ErrorCause::SoftCloneInto(ErrorCause* errorCause) const
+		{
+			MS_TRACE();
+
+			// Need to manually set `Serializable` length.
+			errorCause->SetLength(GetLength());
 		}
 
 		void ErrorCause::InitializeHeader(ErrorCauseCode causeCode, uint16_t length)

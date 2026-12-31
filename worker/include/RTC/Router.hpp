@@ -2,7 +2,7 @@
 #define MS_RTC_ROUTER_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelRequest.hpp"
+#include "channel/ChannelRequest.hpp"
 #include "RTC/Consumer.hpp"
 #include "RTC/DataConsumer.hpp"
 #include "RTC/DataProducer.hpp"
@@ -14,9 +14,12 @@
 #include "RTC/Transport.hpp"
 #include "RTC/WebRtcServer.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/router.h>
+#include <FBS/RTC/Router.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
 #include <ankerl/unordered_dense.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace RTC
@@ -42,26 +45,27 @@ namespace RTC
 		~Router() override;
 
 	public:
-		flatbuffers::Offset<FBS::Router::DumpResponse> FillBuffer(
-		  flatbuffers::FlatBufferBuilder& builder) const;
+		flatbuffers::Offset<FBS::RTC::RouterDump> FillBuffer(flatbuffers::FlatBufferBuilder& builder) const;
 
-		/* Methods inherited from Channel::ChannelSocket::RequestHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::RequestHandler.
+
 		void HandleRequest(Channel::ChannelRequest* request) override;
 
 	private:
 		RTC::Transport* AssertAndGetTransportById(
-		  const std::string& transportId, const std::string& method) const;
+		  const std::string& transportId, std::string_view method) const;
 
 		RTC::RtpObserver* AssertAndGetRtpObserverById(
-		  const std::string& rtpObserverId, const std::string& method) const;
+		  const std::string& rtpObserverId, std::string_view method) const;
 
-		void CheckNoTransport(const std::string& transportId, const std::string& method) const;
+		void CheckNoTransport(const std::string& transportId, std::string_view method) const;
 
-		void CheckNoRtpObserver(const std::string& rtpObserverId, const std::string& method) const;
+		void CheckNoRtpObserver(const std::string& rtpObserverId, std::string_view method) const;
 
-		/* Pure virtual methods inherited from RTC::Transport::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::Transport::Listener.
+
 		void OnTransportNewProducer(RTC::Transport* transport, RTC::Producer* producer) override;
 
 		void OnTransportProducerClosed(RTC::Transport* transport, RTC::Producer* producer) override;
@@ -125,7 +129,7 @@ namespace RTC
 		  RTC::Transport* transport,
 		  RTC::DataProducer* dataProducer,
 		  RTC::SCTP::Message message,
-		  std::vector<uint16_t>& subchannels,
+		  const std::vector<uint16_t>& subchannels,
 		  std::optional<uint16_t> requiredSubchannel,
 		  std::optional<uint16_t> ignoredSubchannel) override;
 
@@ -141,8 +145,9 @@ namespace RTC
 
 		void OnTransportListenServerClosed(RTC::Transport* transport) override;
 
-		/* Pure virtual methods inherited from RTC::RtpObserver::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::RtpObserver::Listener.
+
 		RTC::Producer* RtpObserverGetProducer(RTC::RtpObserver* rtpObserver, const std::string& id) override;
 
 		void OnRtpObserverAddProducer(RTC::RtpObserver* rtpObserver, RTC::Producer* producer) override;
@@ -150,17 +155,13 @@ namespace RTC
 		void OnRtpObserverRemoveProducer(RTC::RtpObserver* rtpObserver, RTC::Producer* producer) override;
 
 	public:
-		// Passed by argument.
 		const std::string id;
 
 	private:
-		// Passed by argument.
 		SharedInterface* const shared;
 		Listener* const listener;
-		// Allocated by this.
 		ankerl::unordered_dense::map<std::string, std::unique_ptr<RTC::Transport>> mapTransports;
 		ankerl::unordered_dense::map<std::string, std::unique_ptr<RTC::RtpObserver>> mapRtpObservers;
-		// Others.
 		ankerl::unordered_dense::map<RTC::Producer*, ankerl::unordered_dense::set<RTC::Consumer*>>
 		  mapProducerConsumers;
 		ankerl::unordered_dense::map<RTC::Consumer*, RTC::Producer*> mapConsumerProducer;

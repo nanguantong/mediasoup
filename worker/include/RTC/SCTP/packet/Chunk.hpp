@@ -5,8 +5,7 @@
 #include "RTC/SCTP/packet/ErrorCause.hpp"
 #include "RTC/SCTP/packet/Parameter.hpp"
 #include "RTC/SCTP/packet/TLV.hpp"
-#include <ankerl/unordered_dense.h>
-#include <string>
+#include <string_view>
 #include <typeinfo> // typeid
 #include <vector>
 
@@ -48,6 +47,9 @@ namespace RTC
 			friend class Packet;
 
 		public:
+			static constexpr size_t ChunkHeaderLength{ 4 };
+
+		public:
 			using ParametersIterator  = std::vector<Parameter*>::const_iterator;
 			using ErrorCausesIterator = std::vector<ErrorCause*>::const_iterator;
 
@@ -71,9 +73,9 @@ namespace RTC
 				COOKIE_ACK        = 0x0B,
 				SHUTDOWN_COMPLETE = 0x0E,
 				FORWARD_TSN       = 0xC0, // Type: 192, RFC 3758
-				RE_CONFIG         = 0x82, // Type 130, RFC 6525
+				RE_CONFIG         = 0x82, // Type: 130, RFC 6525
 				I_DATA            = 0x40, // Type: 64, RFC 8260
-				I_FORWARD_TSN     = 0xC2, // Type: 194, RFC 8260
+				I_FORWARD_TSN     = 0xC2  // Type: 194, RFC 8260
 			};
 
 			/**
@@ -122,7 +124,7 @@ namespace RTC
 			 */
 			struct ChunkFlags
 			{
-#if defined(MS_LITTLE_ENDIAN)
+#ifdef MS_LITTLE_ENDIAN
 				uint8_t bit0 : 1;
 				uint8_t bit1 : 1;
 				uint8_t bit2 : 1;
@@ -144,19 +146,110 @@ namespace RTC
 			};
 
 		public:
-			static constexpr size_t ChunkHeaderLength{ 4 };
+			static constexpr std::string_view ChunkTypeToString(ChunkType chunkType)
+			{
+				switch (chunkType)
+				{
+					case ChunkType::DATA:
+					{
+						return "DATA";
+					}
 
-		public:
-			static const std::string& ChunkTypeToString(ChunkType chunkType);
+					case ChunkType::INIT:
+					{
+						return "INIT";
+					}
+
+					case ChunkType::INIT_ACK:
+					{
+						return "INIT-ACK";
+					}
+
+					case ChunkType::SACK:
+					{
+						return "SACK";
+					}
+
+					case ChunkType::HEARTBEAT_REQUEST:
+					{
+						return "HEARTBEAT-REQUEST";
+					}
+
+					case ChunkType::HEARTBEAT_ACK:
+					{
+						return "HEARTBEAT-ACK";
+					}
+
+					case ChunkType::ABORT:
+					{
+						return "ABORT";
+					}
+
+					case ChunkType::SHUTDOWN:
+					{
+						return "SHUTDOWN";
+					}
+
+					case ChunkType::SHUTDOWN_ACK:
+					{
+						return "SHUTDOWN-ACK";
+					}
+
+					case ChunkType::OPERATION_ERROR:
+					{
+						return "OPERATION-ERROR";
+					}
+
+					case ChunkType::COOKIE_ECHO:
+					{
+						return "COOKIE-ECHO";
+					}
+
+					case ChunkType::COOKIE_ACK:
+					{
+						return "COOKIE-ACK";
+					}
+
+					case ChunkType::SHUTDOWN_COMPLETE:
+					{
+						return "SHUTDOWN-COMPLETE";
+					}
+
+					case ChunkType::FORWARD_TSN:
+					{
+						return "FORWARD-TSN";
+					}
+
+					case ChunkType::RE_CONFIG:
+					{
+						return "RE-CONFIG";
+					}
+
+					case ChunkType::I_DATA:
+					{
+						return "I-DATA";
+					}
+
+					case ChunkType::I_FORWARD_TSN:
+					{
+						return "I-FORWARD-TSN";
+					}
+
+					default:
+					{
+						return "UNKNOWN";
+					}
+				}
+			}
 
 		protected:
 			/**
-			 * Whether given buffer could be a a valid chunk.
+			 * Whether given buffer could be a valid chunk.
 			 *
 			 * @param buffer
 			 * @param bufferLength - Can be greater than real chunk length.
 			 * @param chunkType - If given buffer is a valid chunk then `chunkType`
-			 *   is rewritten to parsed ChunkType.
+			 *   is rewritten to parsed `ChunkType`.
 			 * @param chunkLength - If given buffer is a valid chunk then
 			 *   `chunkLength` is rewritten to the value of the chunk length field.
 			 * @param padding - If given buffer is a valid chunk then `padding` is
@@ -170,13 +263,10 @@ namespace RTC
 			  uint16_t& chunkLength,
 			  uint8_t& padding);
 
-		private:
-			static const ankerl::unordered_dense::map<ChunkType, std::string> ChunkType2String;
-
 		protected:
 			/**
 			 * Constructor is protected because we only want to create chunk
-			 * instances via Parse() and Factory() in subclasses.
+			 * instances via `Parse()` and `Factory()` in subclasses.
 			 */
 			Chunk(uint8_t* buffer, size_t bufferLength);
 
@@ -201,7 +291,7 @@ namespace RTC
 			}
 
 			/**
-			 * False by default. UnknownChunk class overrides this method to return
+			 * False by default. `UnknownChunk` class overrides this method to return
 			 * true instead.
 			 */
 			virtual bool HasUnknownType() const
@@ -211,7 +301,7 @@ namespace RTC
 
 			virtual ActionForUnknownChunkType GetActionForUnknownChunkType() const final
 			{
-				return static_cast<ActionForUnknownChunkType>(GetBuffer()[0] >> 6);
+				return static_cast<ActionForUnknownChunkType>(uint32_t{ GetBuffer()[0] } >> 6);
 			}
 
 			virtual uint8_t GetFlags() const final
@@ -227,7 +317,7 @@ namespace RTC
 
 			virtual bool HasParameters() const final
 			{
-				return this->parameters.size() > 0;
+				return !this->parameters.empty();
 			}
 
 			virtual size_t GetParametersCount() const final
@@ -252,6 +342,7 @@ namespace RTC
 					return nullptr;
 				}
 
+				// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 				return this->parameters[idx];
 			}
 
@@ -285,6 +376,8 @@ namespace RTC
 			 *   error cause yet.
 			 * - MediaSoupTypeError - If there is no space in the buffer for given
 			 *   parameter.
+			 * - MediaSoupTypeError - If the buffer of given parameter shares memory
+			 *   with the position where it would be cloned.
 			 */
 			virtual void AddParameter(const Parameter* parameter) final;
 
@@ -333,12 +426,13 @@ namespace RTC
 				// The new parameter will be added after other parameters in the chunk,
 				// this is, at the end of the chunk, whose length we know it's padded to
 				// 4 bytes, and each parameter total length is also multiple of 4 bytes.
-				auto* ptr = const_cast<uint8_t*>(GetBuffer()) + GetLength();
+				auto* const ptr = const_cast<uint8_t*>(GetBuffer()) + GetLength();
+
 				// The remaining length in the buffer is the potential buffer length
 				// of the parameter.
 				const size_t parameterMaxBufferLength = GetBufferLength() - (ptr - GetBuffer());
 
-				auto* parameter = T::Factory(ptr, parameterMaxBufferLength);
+				auto* const parameter = T::Factory(ptr, parameterMaxBufferLength);
 
 				// NOTE: Do not fix/update the parameter buffer length since the caller
 				// probably wants to modify the parameter.
@@ -356,7 +450,7 @@ namespace RTC
 
 			virtual bool HasErrorCauses() const final
 			{
-				return this->errorCauses.size() > 0;
+				return !this->errorCauses.empty();
 			}
 
 			virtual size_t GetErrorCausesCount() const final
@@ -381,6 +475,7 @@ namespace RTC
 					return nullptr;
 				}
 
+				// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 				return this->errorCauses[idx];
 			}
 
@@ -414,6 +509,8 @@ namespace RTC
 			 *   error cause yet.
 			 * - MediaSoupTypeError - If there is no space in the buffer for given
 			 *   error cause.
+			 * - MediaSoupTypeError - If the buffer of given error cause shares
+			 *   memory with the position where it would be cloned.
 			 */
 			virtual void AddErrorCause(const ErrorCause* errorCause) final;
 
@@ -463,12 +560,13 @@ namespace RTC
 				// chunk, this is, at the end of the chunk, whose length we know it's
 				// padded to 4 bytes, and each error cause total length is also
 				// multiple of 4 bytes.
-				auto* ptr = const_cast<uint8_t*>(GetBuffer()) + GetLength();
+				auto* const ptr = const_cast<uint8_t*>(GetBuffer()) + GetLength();
+
 				// The remaining length in the buffer is the potential buffer length
 				// of the error cause.
 				const size_t errorCauseMaxBufferLength = GetBufferLength() - (ptr - GetBuffer());
 
-				auto* errorCause = T::Factory(ptr, errorCauseMaxBufferLength);
+				auto* const errorCause = T::Factory(ptr, errorCauseMaxBufferLength);
 
 				// NOTE: Do not fix/update the error cause buffer length since the
 				// caller probably wants to modify the error cause.
@@ -480,17 +578,17 @@ namespace RTC
 
 		protected:
 			/**
-			 * Subclasses must invoke this method within their Dump() method.
+			 * Subclasses must invoke this method within their `Dump()` method.
 			 */
 			void DumpCommon(int indentation) const final;
 
 			/**
-			 * Subclasses must invoke this method within their Dump() method.
+			 * Subclasses must invoke this method within their `Dump()` method.
 			 */
 			virtual void DumpParameters(int indentation) const final;
 
 			/**
-			 * Subclasses must invoke this method within their Dump() method.
+			 * Subclasses must invoke this method within their `Dump()` method.
 			 */
 			virtual void DumpErrorCauses(int indentation) const final;
 
@@ -605,7 +703,7 @@ namespace RTC
 			 *   already so current length of the chunk is the fixed length of the
 			 *   specific chunk class.
 			 *
-			 * @return True if no error happened while parsing parameters.
+			 * @returns True if no error happened while parsing parameters.
 			 *
 			 * @throw
 			 * - MediaSoupError - If the chunk subclass cannot have chunk parameters.
@@ -621,10 +719,10 @@ namespace RTC
 			 *   already so current length of the chunk is the fixed length of the
 			 *   specific chunk class.
 			 *
-			 * @return True if no error happened while parsing error causes.
+			 * @returns True if no error happened while parsing error causes.
 			 *
 			 * @throw
-			 * - MediaSoupError - If the chunk subclass cannot have chunk parameters.
+			 * - MediaSoupError - If the chunk subclass cannot have error causes.
 			 */
 			virtual bool ParseErrorCauses() final;
 
@@ -663,9 +761,13 @@ namespace RTC
 			virtual void AssertCanHaveErrorCauses() const final;
 
 		private:
-			// Parameters.
+			/**
+			 * Parameters.
+			 */
 			std::vector<Parameter*> parameters;
-			// Error Causes.
+			/**
+			 * Error Causes.
+			 */
 			std::vector<ErrorCause*> errorCauses;
 		};
 	} // namespace SCTP

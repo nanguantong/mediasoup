@@ -3,16 +3,17 @@
 
 #include "DepLibUV.hpp"
 #include "Logger.hpp"
-#include "Utils.hpp"
+#include "RTC/Consts.hpp"
 
 /* Class variables. */
 
 thread_local std::unique_ptr<uv_loop_t> DepLibUV::loop;
+thread_local int64_t DepLibUV::unixOffsetUs{ 0 };
 thread_local int64_t DepLibUV::ntpOffsetUs{ 0 };
 
 /* Static methods for UV callbacks. */
 
-inline static void onCloseWalkedHandle(uv_handle_t* handle)
+static void onCloseWalkedHandle(uv_handle_t* handle)
 {
 	MS_TRACE_STD();
 
@@ -133,7 +134,7 @@ inline static void onCloseWalkedHandle(uv_handle_t* handle)
 
 		default:
 		{
-			// Must use MS_ERROR_STD() since at this point the Channel is already closed.
+			// Must use `MS_ERROR_STD()` since at this point the Channel is already closed.
 			MS_ERROR_STD(
 			  "cannot free UV handle of unknown type, leaking it [type:%d]",
 			  static_cast<int>(handle->type));
@@ -141,11 +142,11 @@ inline static void onCloseWalkedHandle(uv_handle_t* handle)
 	}
 }
 
-inline static void onWalk(uv_handle_t* handle, void* /*arg*/)
+static void onWalk(uv_handle_t* handle, void* /*arg*/)
 {
 	MS_TRACE_STD();
 
-	// Must use MS_ERROR_STD() since at this point the Channel is already closed.
+	// Must use `MS_ERROR_STD()` since at this point the Channel is already closed.
 	MS_ERROR_STD(
 	  "alive UV handle found (this shouldn't happen) [type:%s, active:%d, closing:%d, has_ref:%d]",
 	  uv_handle_type_name(handle->type),
@@ -159,11 +160,11 @@ inline static void onWalk(uv_handle_t* handle, void* /*arg*/)
 	}
 }
 
-/* Static methods. */
+/* Class methods. */
 
 void DepLibUV::ClassInit()
 {
-	// Must use MS_TRACE_STD() since the Channel is not yet created.
+	// Must use `MS_TRACE_STD()` since the Channel is not yet created.
 	MS_TRACE_STD();
 
 	DepLibUV::loop = std::make_unique<uv_loop_t>();
@@ -175,8 +176,9 @@ void DepLibUV::ClassInit()
 		MS_ABORT("libuv loop initialization failed");
 	}
 
-	// Take the distance from our own monotonic clock to the NTP epoch just once, so that
-	// the NTP timestamps we generate never step when the system clock is adjusted.
+	// Take the distance from our own monotonic clock to the Unix and NTP epochs just
+	// once, so that the timestamps we generate never step when the system clock is
+	// adjusted.
 	uv_timeval64_t timeval{}; // NOLINT(cppcoreguidelines-pro-type-member-init)
 
 	if (uv_gettimeofday(std::addressof(timeval)) != 0)
@@ -185,9 +187,9 @@ void DepLibUV::ClassInit()
 	}
 
 	const int64_t unixUs = (timeval.tv_sec * 1000000) + static_cast<int64_t>(timeval.tv_usec);
-	const int64_t ntpUs  = unixUs + (static_cast<int64_t>(Utils::Time::UnixNtpOffsetSec) * 1000000);
 
-	DepLibUV::ntpOffsetUs = ntpUs - DepLibUV::GetTimeUs();
+	DepLibUV::unixOffsetUs = unixUs - DepLibUV::GetTimeUs();
+	DepLibUV::ntpOffsetUs  = DepLibUV::unixOffsetUs + RTC::Consts::UnixNtpOffsetUs;
 }
 
 void DepLibUV::ClassDestroy()

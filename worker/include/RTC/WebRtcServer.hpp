@@ -2,7 +2,7 @@
 #define MS_RTC_WEBRTC_SERVER_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelRequest.hpp"
+#include "channel/ChannelRequest.hpp"
 #include "RTC/ICE/IceCandidate.hpp"
 #include "RTC/ICE/StunPacket.hpp"
 #include "RTC/TcpConnection.hpp"
@@ -11,7 +11,8 @@
 #include "RTC/UdpSocket.hpp"
 #include "RTC/WebRtcTransport.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/webRtcServer.h>
+#include <FBS/RTC/TransportTypes.h>
+#include <FBS/RTC/WebRtcServer.h>
 #include <flatbuffers/flatbuffers.h>
 #include <uv.h>
 #include <ankerl/unordered_dense.h>
@@ -29,7 +30,9 @@ namespace RTC
 	private:
 		struct UdpSocketOrTcpServer
 		{
-			// Expose a constructor to use vector.emplace_back().
+			/**
+			 * Expose a constructor to use `std::vector::emplace_back()`.
+			 */
 			UdpSocketOrTcpServer(
 			  std::unique_ptr<RTC::UdpSocket> udpSocket,
 			  std::unique_ptr<RTC::TcpServer> tcpServer,
@@ -53,19 +56,20 @@ namespace RTC
 		WebRtcServer(
 		  SharedInterface* shared,
 		  const std::string& id,
-		  const flatbuffers::Vector<flatbuffers::Offset<FBS::Transport::ListenInfo>>* listenInfos);
+		  const flatbuffers::Vector<flatbuffers::Offset<FBS::RTC::TransportTypes::ListenInfo>>* listenInfos);
 
 		~WebRtcServer() override;
 
 	public:
-		flatbuffers::Offset<FBS::WebRtcServer::DumpResponse> FillBuffer(
+		flatbuffers::Offset<FBS::RTC::WebRtcServerDump> FillBuffer(
 		  flatbuffers::FlatBufferBuilder& builder) const;
 
 		std::vector<RTC::ICE::IceCandidate> GetIceCandidates(
 		  bool enableUdp, bool enableTcp, bool preferUdp, bool preferTcp) const;
 
-		/* Methods inherited from Channel::ChannelSocket::RequestHandler. */
 	public:
+		// Methods inherited from Channel::ChannelSocket::RequestHandler.
+
 		void HandleRequest(Channel::ChannelRequest* request) override;
 
 	private:
@@ -86,8 +90,9 @@ namespace RTC
 		  size_t bufferLen,
 		  int64_t receivedAtUs);
 
-		/* Pure virtual methods inherited from RTC::WebRtcTransport::WebRtcTransportListener. */
 	public:
+		// Pure virtual methods inherited from RTC::WebRtcTransport::WebRtcTransportListener.
+
 		void OnWebRtcTransportCreated(RTC::WebRtcTransport* webRtcTransport) override;
 
 		void OnWebRtcTransportClosed(RTC::WebRtcTransport* webRtcTransport) override;
@@ -104,8 +109,9 @@ namespace RTC
 		void OnWebRtcTransportTransportTupleRemoved(
 		  RTC::WebRtcTransport* webRtcTransport, const RTC::TransportTuple* tuple) override;
 
-		/* Pure virtual methods inherited from RTC::UdpSocket::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::UdpSocket::Listener.
+
 		void OnUdpSocketPacketReceived(
 		  RTC::UdpSocket* socket,
 		  const uint8_t* data,
@@ -114,12 +120,14 @@ namespace RTC
 		  const sockaddr* remoteAddr,
 		  int64_t receivedAtUs) override;
 
-		/* Pure virtual methods inherited from RTC::TcpServer::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::TcpServer::Listener.
+
 		void OnRtcTcpConnectionClosed(RTC::TcpServer* tcpServer, RTC::TcpConnection* connection) override;
 
-		/* Pure virtual methods inherited from RTC::TcpConnection::Listener. */
 	public:
+		// Pure virtual methods inherited from RTC::TcpConnection::Listener.
+
 		void OnTcpConnectionPacketReceived(
 		  RTC::TcpConnection* connection,
 		  const uint8_t* data,
@@ -128,23 +136,31 @@ namespace RTC
 		  int64_t receivedAtUs) override;
 
 	public:
-		// Passed by argument.
 		const std::string id;
 
 	private:
-		// Passed by argument.
 		SharedInterface* const shared;
-		// Vector of UdpSockets and TcpServers in the user given order.
+		/**
+		 * Vector of UdpSockets and TcpServers in the user given order.
+		 */
 		std::vector<UdpSocketOrTcpServer> udpSocketOrTcpServers;
-		// Set of WebRtcTransports.
+		/**
+		 * Set of WebRtcTransports.
+		 */
 		ankerl::unordered_dense::set<RTC::WebRtcTransport*> webRtcTransports;
-		// Map of WebRtcTransports indexed by local ICE usernameFragment.
+		/**
+		 * Map of WebRtcTransports indexed by local ICE usernameFragment.
+		 */
 		ankerl::unordered_dense::map<std::string, RTC::WebRtcTransport*> mapLocalIceUsernameFragmentWebRtcTransport;
-		// Map of WebRtcTransports indexed by TransportTuple::TupleKey.
+		/**
+		 * Map of WebRtcTransports indexed by TransportTuple::TupleKey.
+		 */
 		ankerl::unordered_dense::
 		  map<RTC::TransportTuple::TupleKey, RTC::WebRtcTransport*, RTC::TransportTuple::TupleKeyHash>
 		    mapTupleWebRtcTransport;
-		// Whether the destructor has been called.
+		/**
+		 * Whether the destructor has been called.
+		 */
 		bool closing{ false };
 	};
 } // namespace RTC

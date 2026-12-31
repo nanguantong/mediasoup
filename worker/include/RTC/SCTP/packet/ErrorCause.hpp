@@ -3,8 +3,8 @@
 
 #include "common.hpp"
 #include "RTC/SCTP/packet/TLV.hpp"
-#include <ankerl/unordered_dense.h>
 #include <string>
+#include <string_view>
 
 namespace RTC
 {
@@ -43,6 +43,9 @@ namespace RTC
 			friend class Chunk;
 
 		public:
+			static constexpr size_t ErrorCauseHeaderLength{ 4 };
+
+		public:
 			/**
 			 * Error Cause Code.
 			 *
@@ -64,7 +67,7 @@ namespace RTC
 				COOKIE_RECEIVED_WHILE_SHUTTING_DOWN          = 0x000A,
 				RESTART_OF_AN_ASSOCIATION_WITH_NEW_ADDRESSES = 0x000B,
 				USER_INITIATED_ABORT                         = 0x000C,
-				PROTOCOL_VIOLATION                           = 0x000D,
+				PROTOCOL_VIOLATION                           = 0x000D
 			};
 
 			/**
@@ -87,19 +90,90 @@ namespace RTC
 			};
 
 		public:
-			static constexpr size_t ErrorCauseHeaderLength{ 4 };
+			static constexpr std::string_view ErrorCauseCodeToString(ErrorCauseCode causeCode)
+			{
+				switch (causeCode)
+				{
+					case ErrorCauseCode::INVALID_STREAM_IDENTIFIER:
+					{
+						return "INVALID-STREAM-IDENTIFIER";
+					}
 
-		public:
-			static const std::string& ErrorCauseCodeToString(ErrorCauseCode causeCode);
+					case ErrorCauseCode::MISSING_MANDATORY_PARAMETER:
+					{
+						return "MISSING-MANDATORY-PARAMETER";
+					}
+
+					case ErrorCauseCode::STALE_COOKIE:
+					{
+						return "STALE-COOKIE";
+					}
+
+					case ErrorCauseCode::OUT_OF_RESOURCE:
+					{
+						return "OUT-OF-RESOURCE";
+					}
+
+					case ErrorCauseCode::UNRESOLVABLE_ADDRESS:
+					{
+						return "UNRESOLVABLE-ADDRESS";
+					}
+
+					case ErrorCauseCode::UNRECOGNIZED_CHUNK_TYPE:
+					{
+						return "UNRECOGNIZED-CHUNK-TYPE";
+					}
+
+					case ErrorCauseCode::INVALID_MANDATORY_PARAMETER:
+					{
+						return "INVALID-MANDATORY-PARAMETER";
+					}
+
+					case ErrorCauseCode::UNRECOGNIZED_PARAMETERS:
+					{
+						return "UNRECOGNIZED-PARAMETERS";
+					}
+
+					case ErrorCauseCode::NO_USER_DATA:
+					{
+						return "NO-USER-DATA";
+					}
+
+					case ErrorCauseCode::COOKIE_RECEIVED_WHILE_SHUTTING_DOWN:
+					{
+						return "COOKIE-RECEIVED-WHILE-SHUTTING-DOWN";
+					}
+
+					case ErrorCauseCode::RESTART_OF_AN_ASSOCIATION_WITH_NEW_ADDRESSES:
+					{
+						return "RESTART-OF-AN-ASSOCIATION-WITH-NEW-ADDRESSES";
+					}
+
+					case ErrorCauseCode::USER_INITIATED_ABORT:
+					{
+						return "USER-INITIATED-ABORT";
+					}
+
+					case ErrorCauseCode::PROTOCOL_VIOLATION:
+					{
+						return "PROTOCOL-VIOLATION";
+					}
+
+					default:
+					{
+						return "UNKNOWN";
+					}
+				}
+			}
 
 		protected:
 			/**
-			 * Whether given buffer could be a a valid error cause.
+			 * Whether given buffer could be a valid error cause.
 			 *
 			 * @param buffer
 			 * @param bufferLength - Can be greater than real error cause length.
 			 * @param causeCode - If given buffer is a valid error cause then
-			 *   `causeCode` is rewritten to parsed ErrorCauseCode.
+			 *   `causeCode` is rewritten to parsed `ErrorCauseCode`.
 			 * @param causeLength - If given buffer is a valid error cause then
 			 *   `causeLength` is rewritten to the value of the Cause length field.
 			 * @param padding - If given buffer is a valid error cause then `padding`
@@ -113,13 +187,10 @@ namespace RTC
 			  uint16_t& causeLength,
 			  uint8_t& padding);
 
-		private:
-			static const ankerl::unordered_dense::map<ErrorCauseCode, std::string> ErrorCauseCode2String;
-
 		protected:
 			/**
-			 * Constructor is protected because we only want to create ErrorCause
-			 * instances via Parse() and Factory() in subclasses.
+			 * Constructor is protected because we only want to create `ErrorCause`
+			 * instances via `Parse()` and `Factory()` in subclasses.
 			 */
 			ErrorCause(uint8_t* buffer, size_t bufferLength);
 
@@ -143,7 +214,7 @@ namespace RTC
 			}
 
 			/**
-			 * False by default. UnknownErrorCause class overrides this method to
+			 * False by default. `UnknownErrorCause` class overrides this method to
 			 * return true instead.
 			 */
 			virtual bool HasUnknownCode() const
@@ -151,26 +222,26 @@ namespace RTC
 				return false;
 			}
 
-			virtual const std::string ToString() const final
+			virtual std::string ToString() const final
 			{
 				// Get the custom content from the subclass.
 				const auto contentToString = ContentToString();
 
-				if (contentToString.size() > 0)
+				if (!contentToString.empty())
 				{
-					return ErrorCause::ErrorCauseCodeToString(GetCode()) + " (" +
+					return std::string(ErrorCause::ErrorCauseCodeToString(GetCode())) + " (" +
 					       std::to_string(static_cast<uint16_t>(GetCode())) + ") " + contentToString;
 				}
 				else
 				{
-					return ErrorCause::ErrorCauseCodeToString(GetCode()) + " (" +
+					return std::string(ErrorCause::ErrorCauseCodeToString(GetCode())) + " (" +
 					       std::to_string(static_cast<uint16_t>(GetCode())) + ")";
 				}
 			}
 
 		protected:
 			/**
-			 * Subclasses must invoke this method within their Dump() method.
+			 * Subclasses must invoke this method within their `Dump()` method.
 			 */
 			void DumpCommon(int indentation) const final;
 
@@ -180,7 +251,7 @@ namespace RTC
 
 			virtual void SoftCloneInto(ErrorCause* errorCause) const final;
 
-			virtual void InitializeHeader(ErrorCauseCode errorCauseCode, uint16_t length) final;
+			virtual void InitializeHeader(ErrorCauseCode causeCode, uint16_t length) final;
 
 			/**
 			 * Error Cause subclasses with header bigger than default one (4 bytes)
@@ -212,7 +283,7 @@ namespace RTC
 			/**
 			 * Subclasses can override this method.
 			 */
-			virtual const std::string ContentToString() const
+			virtual std::string ContentToString() const
 			{
 				return "";
 			}

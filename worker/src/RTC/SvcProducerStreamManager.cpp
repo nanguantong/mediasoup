@@ -9,10 +9,10 @@ namespace RTC
 	/* Instance methods. */
 
 	SvcProducerStreamManager::SvcProducerStreamManager(
-	  const std::vector<RTC::RtpEncodingParameters>& consumableRtpEncodings,
+	  const std::vector<RTC::RTP::Types::RtpEncodingParameters>& consumableRtpEncodings,
 	  const RTC::ConsumerTypes::VideoLayers& preferredLayers,
 	  std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext,
-	  RTC::Media::Kind kind,
+	  RTC::RTP::Types::MediaKind kind,
 	  bool keyFrameSupported,
 	  Listener* listener,
 	  SharedInterface* shared)
@@ -72,15 +72,12 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		// clang-format off
 		return (
-			this->listener->IsActive() &&
-			this->producerRtpStream &&
-			// If there is no RTP inactivity check do not consider the stream
-			// inactive despite it has score 0.
-			(this->producerRtpStream->GetScore() > 0 || !this->producerRtpStream->HasRtpInactivityCheckEnabled())
-		);
-		// clang-format on
+		  this->listener->IsActive() && this->producerRtpStream &&
+		  // If there is no RTP inactivity check do not consider the stream
+		  // inactive despite it has score 0.
+		  (this->producerRtpStream->GetScore() > 0 ||
+			 !this->producerRtpStream->HasRtpInactivityCheckEnabled()));
 	}
 
 	void SvcProducerStreamManager::ProducerRtpStream(
@@ -112,7 +109,7 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		// Just check target layers if the stream has died or reborned.
+		// Just check target layers if the stream has died or is reborn.
 		if (this->listener->IsActive() && (score == 0 || previousScore == 0))
 		{
 			MayChangeLayers();
@@ -161,7 +158,7 @@ namespace RTC
 
 		// Whether a usable spatial layer has been found, in which case we must not
 		// go above the preferred spatial layer. Same criteria as in
-		// RecalculateTargetLayers(), so both take the same decision.
+		// `RecalculateTargetLayers()`, so both take the same decision.
 		bool usableSpatialLayerFound{ false };
 
 		for (int16_t spatialLayer{ 0 };
@@ -209,7 +206,7 @@ namespace RTC
 				    : this->producerRtpStream->GetCumulativeBitrate(nowMs, spatialLayer, temporalLayer);
 
 				const RTC::BWE::BitrateAllocator::Candidate::BitrateOption option{
-					.bitrate = bitrate, .layers = { spatialLayer, temporalLayer }
+					.bitrate = bitrate, .layers = { .spatial = spatialLayer, .temporal = temporalLayer }
 				};
 
 				// Lowering the frame rate is only on offer within the lowest usable
@@ -370,10 +367,10 @@ namespace RTC
 			}
 
 			result.isSyncPacket              = true;
-			result.syncSeqValue              = packet->GetSequenceNumber() - 1;
+			result.syncSeqValue              = static_cast<uint16_t>(packet->GetSequenceNumber() - 1);
 			result.shouldSyncEncodingContext = true;
 
-			// Sync the encoding context before ProcessPayload runs below.
+			// Sync the encoding context before `ProcessPayload()` runs below.
 			this->encodingContext->SyncRequired();
 
 			this->syncRequired = false;
@@ -381,7 +378,7 @@ namespace RTC
 
 		const auto previousLayers = this->encodingContext->GetCurrentLayers();
 
-		// Preserve the original marker bit. ProcessPayload may update it (VP9/AV1
+		// Preserve the original marker bit. `ProcessPayload()` may update it (VP9/AV1
 		// overwrite it based on spatial-layer end-of-frame; VP8/H264 do not, so the
 		// original packet marker must survive).
 		bool marker{ packet->HasMarker() };
@@ -428,8 +425,8 @@ namespace RTC
 	{
 		MS_TRACE();
 
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-		const auto mappedSsrc = this->consumableRtpEncodings[0].ssrc;
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access, bugprone-unchecked-optional-access)
+		const auto mappedSsrc = this->consumableRtpEncodings[0].ssrc.value();
 
 		this->listener->OnProducerStreamManagerKeyFrameRequested(mappedSsrc);
 	}
@@ -507,6 +504,7 @@ namespace RTC
 		newTargetLayers.Reset();
 
 		const int64_t nowMs = this->shared->GetTimeMs();
+
 		int16_t spatialLayer{ 0 };
 
 		if (!this->producerRtpStream)
@@ -521,7 +519,7 @@ namespace RTC
 
 		for (; std::cmp_less(spatialLayer, this->producerRtpStream->GetSpatialLayers()); ++spatialLayer)
 		{
-			if (!this->producerRtpStream->GetSpatialLayerBitrate(nowMs, spatialLayer))
+			if (this->producerRtpStream->GetSpatialLayerBitrate(nowMs, spatialLayer) == 0)
 			{
 				continue;
 			}
@@ -618,5 +616,4 @@ namespace RTC
 			}
 		}
 	}
-
 } // namespace RTC

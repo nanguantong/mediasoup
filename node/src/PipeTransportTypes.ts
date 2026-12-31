@@ -1,27 +1,30 @@
 import type { EnhancedEventEmitter } from './enhancedEvents';
 import type {
-	Transport,
 	TransportListenInfo,
-	TransportListenIp,
 	TransportTuple,
-	SctpState,
-	SctpZeroChecksum,
-	BaseTransportDump,
-	BaseTransportStats,
+	TransportBaseDump,
 	TransportEvents,
 	TransportObserverEvents,
+	Transport,
 } from './TransportTypes';
 import type { Consumer } from './ConsumerTypes';
-import type { SrtpParameters } from './srtpParametersTypes';
+import type { SrtpParameters } from './srtpTypes';
 import type {
+	SctpState,
+	SctpZeroChecksum,
 	SctpParameters,
 	SctpNegotiatedCapabilities,
-} from './sctpParametersTypes';
-import type { Either, AppData } from './types';
+} from './sctpTypes';
+import type { AppData } from './types';
 
 export type PipeTransportOptions<
 	PipeTransportAppData extends AppData = AppData,
 > = {
+	/**
+	 * Listening info.
+	 */
+	listenInfo: TransportListenInfo;
+
 	/**
 	 * Create a SCTP association. Default false.
 	 */
@@ -41,14 +44,14 @@ export type PipeTransportOptions<
 
 	/**
 	 * Maximum SCTP send buffer used by DataConsumers (in bytes).
-	 * Default 2000000.
+	 * Default 2000000. It must be greater than 0.
 	 */
 	sctpSendBufferSize?: number;
 
 	/**
 	 * Per stream send queue size limit. Similar to `sctpSendBufferSize`, but
 	 * limiting the size of individual streams.
-	 * Default 2000000.
+	 * Default 2000000. It must be greater than 0.
 	 */
 	sctpPerStreamSendQueueLimit?: number;
 
@@ -64,7 +67,7 @@ export type PipeTransportOptions<
 	 * buffered amount of a DataConsumer stream drops to or below this value, the
 	 * 'bufferedamountlow' event is emitted. It can be overridden per DataConsumer
 	 * via `dataConsumer.setBufferedAmountLowThreshold()`.
-	 * Default 1024.
+	 * Default 1024. It must be lower than `sctpPerStreamSendQueueLimit`.
 	 */
 	sctpDefaultStreamBufferedAmountLowThreshold?: number;
 
@@ -92,31 +95,6 @@ export type PipeTransportOptions<
 	 * Custom application data.
 	 */
 	appData?: PipeTransportAppData;
-} & PipeTransportListen;
-
-type PipeTransportListen = Either<
-	PipeTransportListenInfo,
-	PipeTransportListenIp
->;
-
-type PipeTransportListenInfo = {
-	/**
-	 * Listening info.
-	 */
-	listenInfo: TransportListenInfo;
-};
-
-type PipeTransportListenIp = {
-	/**
-	 * Listening IP address.
-	 */
-	listenIp: TransportListenIp | string;
-
-	/**
-	 * Fixed port to listen on instead of selecting automatically from Worker's
-	 * port range.
-	 */
-	port?: number;
 };
 
 export type PipeConsumerOptions<ConsumerAppData extends AppData = AppData> = {
@@ -131,15 +109,10 @@ export type PipeConsumerOptions<ConsumerAppData extends AppData = AppData> = {
 	appData?: ConsumerAppData;
 };
 
-export type PipeTransportDump = BaseTransportDump & {
+export type PipeTransportDump = TransportBaseDump & {
 	tuple: TransportTuple;
 	rtx: boolean;
 	srtpParameters?: SrtpParameters;
-};
-
-export type PipeTransportStat = BaseTransportStats & {
-	type: string;
-	tuple: TransportTuple;
 };
 
 export type PipeTransportEvents = TransportEvents & {
@@ -208,13 +181,6 @@ export interface PipeTransport<
 	 * @override
 	 */
 	dump(): Promise<PipeTransportDump>;
-
-	/**
-	 * Get PipeTransport stats.
-	 *
-	 * @override
-	 */
-	getStats(): Promise<PipeTransportStat[]>;
 
 	/**
 	 * Provide the PipeTransport remote parameters.

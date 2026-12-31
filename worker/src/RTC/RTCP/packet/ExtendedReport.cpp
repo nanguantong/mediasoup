@@ -10,36 +10,7 @@ namespace RTC
 {
 	namespace RTCP
 	{
-		/* Class variables. */
-
-		// clang-format off
-		// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-		const ankerl::unordered_dense::map<ExtendedReport::BlockType, std::string> ExtendedReport::BlockType2String =
-		{
-			{ ExtendedReport::BlockType::RRT,  "RRT"  },
-			{ ExtendedReport::BlockType::DLRR, "DLRR" }
-		};
-		// clang-format on
-
 		/* Class methods. */
-
-		const std::string& ExtendedReport::BlockTypeToString(BlockType blockType)
-		{
-			MS_TRACE();
-
-			static const std::string Unknown("UNKNOWN");
-
-			const auto it = ExtendedReport::BlockType2String.find(blockType);
-
-			if (it == ExtendedReport::BlockType2String.end())
-			{
-				return Unknown;
-			}
-
-			const std::string& blockTypeString = it->second;
-
-			return blockTypeString;
-		}
 
 		bool ExtendedReport::IsExtendedReport(
 		  const uint8_t* buffer, size_t bufferLength, BlockType& blockType, size_t& extendedReportLength)
@@ -58,12 +29,15 @@ namespace RTC
 
 			if (bufferLength < extendedReportLength)
 			{
+				const auto blockTypeStringView = ExtendedReport::BlockTypeToString(blockType);
+
 				MS_WARN_TAG(
 				  rtcp,
 				  "no space for announced Extended Report block length [blockType:%" PRIu8
-				  " (%s), extendedReportLength:%zu, bufferLength:%zu]",
+				  " (%.*s), extendedReportLength:%zu, bufferLength:%zu]",
 				  static_cast<uint8_t>(blockType),
-				  ExtendedReport::BlockTypeToString(blockType).c_str(),
+				  static_cast<int>(blockTypeStringView.size()),
+				  blockTypeStringView.data(),
 				  extendedReportLength,
 				  bufferLength);
 
@@ -90,11 +64,14 @@ namespace RTC
 		{
 			MS_TRACE();
 
+			const auto blockTypeStringView = ExtendedReport::BlockTypeToString(GetType());
+
 			MS_DUMP_CLEAN(
 			  indentation,
-			  "  block type: %" PRIu8 " (%s) (unknown: %s)",
+			  "  block type: %" PRIu8 " (%.*s) (unknown: %s)",
 			  static_cast<uint8_t>(GetType()),
-			  ExtendedReport::BlockTypeToString(GetType()).c_str(),
+			  static_cast<int>(blockTypeStringView.size()),
+			  blockTypeStringView.data(),
 			  HasUnknownType() ? "yes" : "no");
 			MS_DUMP_CLEAN(indentation, "  length: %zu (buffer length: %zu)", GetLength(), GetBufferLength());
 			MS_DUMP_CLEAN(indentation, "  type-specific field: %" PRIu8, GetTypeSpecific());

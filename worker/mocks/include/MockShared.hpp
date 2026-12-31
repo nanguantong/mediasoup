@@ -2,10 +2,11 @@
 #define MS_MOCKS_MOCK_SHARED_HPP
 
 #include "common.hpp"
-#include "Channel/ChannelNotifier.hpp"
-#include "Channel/ChannelSocket.hpp"
+#include "channel/ChannelNotifier.hpp"
+#include "channel/ChannelSocket.hpp"
 #include "SharedInterface.hpp"
-#include "mocks/include/Channel/MockChannelMessageRegistrator.hpp"
+#include "Utils.hpp"
+#include "mocks/include/channel/MockChannelMessageRegistrator.hpp"
 #include "mocks/include/handles/MockBackoffTimerHandle.hpp"
 #include "mocks/include/handles/MockTimerHandle.hpp"
 #include <map>
@@ -49,6 +50,16 @@ namespace mocks
 
 		/**
 		 * @remarks
+		 * - The Unix epoch is made to be the very clock given by argument, so that tests can
+		 *   reason about a single set of values.
+		 */
+		int64_t GetTimeEpochMs() override
+		{
+			return Utils::Time::TimeUsToMs(GetTimeUs());
+		}
+
+		/**
+		 * @remarks
 		 * - There is no event loop here, and the clock given by argument only moves when the
 		 *   test moves it, which is the very semantics of a time that stays put for the whole
 		 *   iteration.
@@ -68,8 +79,9 @@ namespace mocks
 			return 0;
 		}
 
-		// Methods for testing.
 	public:
+		// Methods for testing.
+
 		MockTimerHandle* GetTimer(const std::string_view label) const
 		{
 			const auto it = this->timers.find(std::string(label));
@@ -103,9 +115,7 @@ namespace mocks
 		}
 
 	private:
-		// Passed by argument.
 		const std::function<int64_t()> getTimeUs;
-		// Others.
 		const std::unique_ptr<::Channel::ChannelSocket> channelSocket;
 		const std::unique_ptr<mocks::Channel::MockChannelMessageRegistrator> channelMessageRegistrator;
 		const std::unique_ptr<::Channel::ChannelNotifier> channelNotifier;

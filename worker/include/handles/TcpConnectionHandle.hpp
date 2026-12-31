@@ -24,11 +24,14 @@ public:
 	 */
 	struct UvWriteData
 	{
-		explicit UvWriteData(size_t storeSize) : store(new uint8_t[storeSize])
+		explicit UvWriteData(size_t storeSize) : store(new uint8_t[storeSize]), storeSize(storeSize)
 		{
 		}
 
-		// Disable copy constructor because of the dynamically allocated data (store).
+		/**
+		 * Disable copy constructor because of the dynamically allocated data
+		 * (`store`).
+		 */
 		UvWriteData(const UvWriteData&) = delete;
 
 		~UvWriteData()
@@ -38,6 +41,7 @@ public:
 
 		uv_write_t req{};
 		uint8_t* const store;
+		const size_t storeSize;
 		onSendCallback cb;
 	};
 
@@ -51,6 +55,10 @@ public:
 	virtual ~TcpConnectionHandle();
 
 public:
+	/**
+	 * Closes the connection and notifies the listener. The socket is closed once
+	 * pending data is sent, or after a few seconds if the peer does not accept it.
+	 */
 	void TriggerClose();
 
 	bool IsClosed() const
@@ -124,24 +132,23 @@ private:
 
 	bool SetPeerAddress();
 
-	/* Callbacks fired by UV events. */
 public:
+	// Callbacks fired by UV events.
+
 	void OnUvReadAlloc(size_t suggestedSize, uv_buf_t* buf);
 
 	void OnUvRead(ssize_t nread, const uv_buf_t* buf);
 
-	void OnUvWrite(int status, const onSendCallback& cb);
+	void OnUvWrite(int status, size_t len, const onSendCallback& cb);
 
-	/* Pure virtual methods that must be implemented by the subclass. */
 public:
+	// Pure virtual methods that must be implemented by the subclass.
+
 	virtual void UserOnTcpConnectionRead() = 0;
 
 protected:
-	// Passed by argument.
 	const size_t bufferSize;
-	// Allocated by this.
 	uint8_t* buffer{ nullptr };
-	// Others.
 	size_t bufferDataLen{ 0 };
 	std::string localIp;
 	uint16_t localPort{ 0 };
@@ -150,11 +157,8 @@ protected:
 	uint16_t peerPort{ 0 };
 
 private:
-	// Passed by argument.
 	Listener* listener{ nullptr };
-	// Allocated by this.
 	uv_tcp_t* uvHandle;
-	// Others.
 	sockaddr_storage* localAddr{ nullptr };
 	bool closed{ false };
 	size_t recvBytes{ 0 };

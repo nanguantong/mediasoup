@@ -51,13 +51,14 @@ namespace RTC
 				 */
 				uint16_t seq{ 0 };
 				/**
-				 * Size of the packet including the overhead up to the IP layer (bytes).
+				 * Size of the packet as the network carries it (bytes): its own length
+				 * plus the IP and UDP or TCP headers and, with SRTP, the authentication
+				 * tag.
 				 *
 				 * @remarks
-				 * - What the link has to carry is what the estimation is about, so the
-				 *   length of the packet on its own falls short. The overhead of the
-				 *   path it takes is what `RTC::TransportTuple::GetPacketOverhead()`
-				 *   answers.
+				 * - The estimation is about what the link carries, so the length of the
+				 *   packet on its own falls short. `RTC::Transport::GetPacketOverhead()`
+				 *   gives that overhead.
 				 */
 				size_t size{ 0 };
 				/**
@@ -111,19 +112,19 @@ namespace RTC
 				 * cannot be told from that of another one, which happens when the very
 				 * same SSRC and RTP sequence number were sent more than once.
 				 *
-				 * @remark
+				 * @remarks
 				 * - Nothing in this estimator reads it. It is only of use to SCReAM,
 				 *   another way of estimating the bandwidth, which discards the delay
 				 *   of a packet it cannot tell apart.
 				 *
-				 * @link https://datatracker.ietf.org/doc/draft-johansson-ccwg-rfc8298bis-screamv2
+				 * @see https://datatracker.ietf.org/doc/draft-johansson-ccwg-rfc8298bis-screamv2
 				 */
 				bool ambiguousReceiveTime{ false };
 				/**
 				 * Whether the packet was sent marked as ECT(1), which asks the network
 				 * to report congestion instead of dropping the packet.
 				 *
-				 * @remark
+				 * @remarks
 				 * - Only a feedback that reports ECN carries it back, which is the one
 				 *   of RFC 8888 and not the transport-cc one.
 				 *
@@ -135,7 +136,7 @@ namespace RTC
 				 * Whether a feedback already reported this packet as lost, which is
 				 * what tells a first loss from the same loss reported again.
 				 *
-				 * @remark
+				 * @remarks
 				 * - Only a feedback that reports on a whole range of packets makes use
 				 *   of it, which is the one of RFC 8888 and not the transport-cc one.
 				 *
@@ -164,7 +165,7 @@ namespace RTC
 				{
 					// Both fit in a single 64 bit word, which is hashed as a whole.
 					return ankerl::unordered_dense::hash<uint64_t>{}(
-					  (static_cast<uint64_t>(key.ssrc) << 16) | key.seq);
+					  (static_cast<uint64_t>(key.ssrc) << 16) | uint64_t{ key.seq });
 				}
 			};
 
@@ -266,21 +267,33 @@ namespace RTC
 			const SendPacketHistoryOptions options;
 			std::map<int64_t, SentPacketEntry> history;
 			ankerl::unordered_dense::map<SsrcAndSeq, int64_t, SsrcAndSeqHash> ssrcAndSeqToSequenceNumber;
-			// Hands out the sequence numbers and recovers them out of the lowest bits
-			// the wire carries, which keeps both to a single count.
+			/**
+			 * Hands out the sequence numbers and recovers them out of the lowest bits
+			 * the wire carries, which keeps both to a single count.
+			 */
 			Utils::UnwrappedSequenceNumber<uint16_t>::Unwrapper sequenceNumberUnwrapper;
 			uint16_t nextWrappedSequenceNumber{ 0 };
-			// Highest sequence number ever taken note of, or no value if none was.
+			/**
+			 * Highest sequence number ever taken note of, or no value if none was.
+			 */
 			std::optional<int64_t> highestSequenceNumber;
-			// Sequence numbers are never negative, so this sits below all of them.
+			/**
+			 * Sequence numbers are never negative, so this sits below all of them.
+			 */
 			int64_t lastAckSequenceNumber{ -1 };
 			size_t outstandingBytes{ 0 };
-			// Bytes that left untracked and no packet has been attributed yet.
+			/**
+			 * Bytes that left untracked and no packet has been attributed yet.
+			 */
 			size_t pendingUntrackedBytes{ 0 };
-			// Time at which the latest tracked packet left, or no value if none has.
+			/**
+			 * Time at which the latest tracked packet left, or no value if none has.
+			 */
 			std::optional<int64_t> lastSendTimeUs;
-			// Time at which the latest untracked bytes left, or no value if none
-			// have.
+			/**
+			 * Time at which the latest untracked bytes left, or no value if none
+			 * have.
+			 */
 			std::optional<int64_t> lastUntrackedSendTimeUs;
 		};
 	} // namespace BWE

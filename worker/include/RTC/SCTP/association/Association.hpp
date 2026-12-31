@@ -39,7 +39,9 @@
 #include "RTC/SCTP/public/SctpTypes.hpp"
 #include "RTC/SCTP/tx/RoundRobinSendQueue.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/sctpParameters.h>
+#include <FBS/RTC/SCTP/SctpTypes.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -49,13 +51,21 @@ namespace RTC
 	namespace SCTP
 	{
 		/**
-		 * This is the implementation of the AssociationInterface.
+		 * This is the implementation of the `AssociationInterface`.
 		 */
 		class Association : public AssociationInterface,
 		                    public PacketSender::Listener,
 		                    public BackoffTimerHandleInterface::Listener,
 		                    public TransmissionControlBlockContextInterface::Listener
 		{
+		private:
+			/**
+			 * Length of the per-association random secret key used to authenticate the
+			 * State Cookies we generate when `SctpOptions::requireAuthenticatedCookie`
+			 * is enabled.
+			 */
+			static constexpr size_t StateCookieSecretLength{ 32 };
+
 		public:
 			/**
 			 * Internal SCTP association state. This is different from the public SCTP
@@ -75,6 +85,43 @@ namespace RTC
 				SHUTDOWN_ACK_SENT
 			};
 
+			/**
+			 * Struct holding local verification tag and initial TSN between having
+			 * sent the INIT chunk until the connection is established (there is no
+			 * TCB in between).
+			 *
+			 * @remarks
+			 * - This is how dcSCTP does, despite RFC 9260 states that the TCB should
+			 *   also be created when an INIT chunk is sent.
+			 */
+			struct PreTransmissionControlBlock
+			{
+				uint32_t localVerificationTag{ 0 };
+				uint32_t localInitialTsn{ 0 };
+			};
+
+			/**
+			 * Metrics that are directly filled by the `Association` class.
+			 *
+			 * @remarks
+			 * - This struct is a subset of the public `AssociationMetrics` struct.
+			 */
+			struct AssociationPrivateMetrics
+			{
+				uint64_t txPacketsCount{ 0 };
+				uint64_t txMessagesCount{ 0 };
+				uint64_t rxPacketsCount{ 0 };
+				uint64_t rxMessagesCount{ 0 };
+				Types::SctpImplementation peerImplementation{ Types::SctpImplementation::UNKNOWN };
+				uint16_t negotiatedMaxOutboundStreams{ 0 };
+				uint16_t negotiatedMaxInboundStreams{ 0 };
+				bool usesPartialReliability{ false };
+				bool usesMessageInterleaving{ false };
+				bool usesReConfig{ false };
+				bool usesZeroChecksum{ false };
+			};
+
+		public:
 			static constexpr std::string_view StateToString(State state)
 			{
 				// NOTE: We cannot use MS_TRACE() here because clang in Linux will
@@ -132,61 +179,20 @@ namespace RTC
 				}
 			}
 
-			/**
-			 * Struct holding local verification tag and initial TSN between having
-			 * sent the INIT chunk until the connection is established (there is no
-			 * TCB in between).
-			 *
-			 * @remarks
-			 * - This is how dcSCTP does, despite RFC 9260 states that the TCB should
-			 *   also be created when an INIT chunk is sent.
-			 */
-			struct PreTransmissionControlBlock
-			{
-				uint32_t localVerificationTag{ 0 };
-				uint32_t localInitialTsn{ 0 };
-			};
-
-			/**
-			 * Metrics that are directly filled by the Association class.
-			 *
-			 * @remarks
-			 * - This struct is a subset of the public AssociationMetrics struct.
-			 */
-			struct AssociationPrivateMetrics
-			{
-				uint64_t txPacketsCount{ 0 };
-				uint64_t txMessagesCount{ 0 };
-				uint64_t rxPacketsCount{ 0 };
-				uint64_t rxMessagesCount{ 0 };
-				Types::SctpImplementation peerImplementation{ Types::SctpImplementation::UNKNOWN };
-				uint16_t negotiatedMaxOutboundStreams{ 0 };
-				uint16_t negotiatedMaxInboundStreams{ 0 };
-				bool usesPartialReliability{ false };
-				bool usesMessageInterleaving{ false };
-				bool usesReConfig{ false };
-				bool usesZeroChecksum{ false };
-			};
-
-		private:
-			/**
-			 * Length of the per-association random secret key used to authenticate the
-			 * State Cookies we generate when `SctpOptions::requireAuthenticatedCookie`
-			 * is enabled.
-			 */
-			static constexpr size_t StateCookieSecretLength{ 32 };
-
 		public:
+			/**
+			 * @param mayConnectOnReceivedSctpData - Whether `MayConnect()` should be
+			 *   called when SCTP data is received. This is always true in production
+			 *   (the association auto-initiates the connection as soon as the
+			 *   transport is ready or data arrives). It's only set to false in tests
+			 *   that need a purely passive peer to mimic dcsctp's asymmetric
+			 *   handshake.
+			 */
 			Association(
 			  const SctpOptions& sctpOptions,
 			  AssociationListenerInterface* listener,
 			  SharedInterface* shared,
 			  bool isDataChannel,
-			  // Whether `MayConnect()` should be called when SCTP data is received.
-			  // This is always true in production (the association auto-initiates the
-			  // connection as soon as the transport is ready or data arrives). It's
-			  // only set to false in tests that need a purely passive peer to mimic
-			  // dcsctp's asymmetric handshake.
 			  bool mayConnectOnReceivedSctpData);
 
 			~Association() override;
@@ -194,14 +200,14 @@ namespace RTC
 		public:
 			void Dump(int indentation = 0) const override;
 
-			flatbuffers::Offset<FBS::SctpParameters::SctpParameters> FillBuffer(
+			flatbuffers::Offset<FBS::RTC::SCTP::Types::SctpParameters> FillBuffer(
 			  flatbuffers::FlatBufferBuilder& builder) const override;
 
 			Types::AssociationState GetAssociationState() const override;
 
 			/**
 			 * May invoke `Connect()` but only if the parent transport is ready for
-			 * SCTP transmission (e.g. the WebRtcTransport has ICE and DTLS connected).
+			 * SCTP transmission (e.g. the `WebRtcTransport` has ICE and DTLS connected).
 			 */
 			void MayConnect() override;
 
@@ -217,12 +223,12 @@ namespace RTC
 			void Connect() override;
 
 			/**
-			 * Gracefully shutdowns the association and sends all outstanding data.
+			 * Gracefully shuts down the association and sends all outstanding data.
 			 * This is an asynchronous operation and `OnAssociationClosed()` will be
 			 * called on success.
 			 *
 			 * @remarks
-			 * - libwebrtc never calls the corresponding DcSctpSocket::Shutdown()
+			 * - libwebrtc never calls the corresponding `DcSctpSocket::Shutdown()`
 			 *   method due to a bug and hence we shouldn't either.
 			 *
 			 * @see https://issues.webrtc.org/issues/42222897
@@ -231,8 +237,8 @@ namespace RTC
 
 			/**
 			 * Closes the association non-gracefully. Will send ABORT if the connection
-			 * is not already closed. No callbacks will be made after Close() has
-			 * returned. However, before Close() returns, it may have called
+			 * is not already closed. No callbacks will be made after `Close()` has
+			 * returned. However, before `Close()` returns, it may have called
 			 * `OnAssociationClosed()` or `OnAssociationFailed()` callbacks.
 			 */
 			void Close() override;
@@ -317,9 +323,9 @@ namespace RTC
 			 * message will be queued.
 			 *
 			 * @remarks
-			 * - Copy constructor is disabled and there is move constructor. That's why
-			 *   we don't pass a reference here. We could pass `Message&&` but that's
-			 *   worse opens the door to bugs.
+			 * - Copy constructor is disabled and there is a move constructor. That's
+			 *   why we don't pass a reference here. We could pass `Message&&` but that
+			 *   opens the door to bugs.
 			 */
 			Types::SendMessageStatus SendMessage(
 			  Message message, const SendMessageOptions& sendMessageOptions) override;
@@ -333,7 +339,7 @@ namespace RTC
 			 * method. If it's called before there is an established association, the
 			 * message will be queued.
 			 *
-			 * This has identical semantics to `SendMessage()', except that it may
+			 * This has identical semantics to `SendMessage()`, except that it may
 			 * coalesce many messages into a single SCTP packet if they would fit.
 			 *
 			 * @remarks
@@ -365,9 +371,9 @@ namespace RTC
 			}
 
 		private:
-			void InternalClose(Types::ErrorKind errorKind, const std::string_view& message);
+			void InternalClose(Types::ErrorKind errorKind, std::string_view message);
 
-			void SetState(State state, const std::string_view& message);
+			void SetState(State state, std::string_view message);
 
 			/**
 			 * Whether the association is in SHUTDOWN_PENDING, SHUTDOWN_SENT,
@@ -437,7 +443,7 @@ namespace RTC
 			Types::SendMessageStatus InternalSendMessageCheck(
 			  const Message& message, const SendMessageOptions& sendMessageOptions);
 
-			bool ValidateReceivedPacket(const Packet* receivedPacket);
+			[[nodiscard]] bool ValidateReceivedPacket(const Packet* receivedPacket);
 
 			bool HandleReceivedChunk(
 			  const Packet* receivedPacket, const Chunk* receivedChunk, int64_t receivedAtUs);
@@ -534,13 +540,13 @@ namespace RTC
 			  const Packet* receivedPacket, const UnknownChunk* receivedUnknownChunk, int64_t receivedAtUs);
 
 			/**
-			 * Verify the MAC and freshness of an authenticated State Cookie received
-			 * in a COOKIE-ECHO chunk. Only called when
-			 * `SctpOptions::requireAuthenticatedCookie` is enabled.
+			 * Verifies the MAC and freshness of an authenticated State Cookie
+			 * received in a COOKIE-ECHO chunk. Only called when
+			 * `SctpOptions::requireAuthenticatedCookie` is enabled. A Stale Cookie
+			 * ERROR chunk is sent to the peer if the cookie is stale.
 			 *
-			 * Returns `true` if the cookie is authentic and not stale, `false`
-			 * otherwise (in which case the COOKIE-ECHO must be discarded). A Stale
-			 * Cookie ERROR chunk is sent to the peer if the cookie is stale.
+			 * @returns `true` if the cookie is authentic and not stale, `false`
+			 *   otherwise (in which case the COOKIE-ECHO must be discarded).
 			 *
 			 * @see RFC 9260 section 5.1.4.
 			 */
@@ -555,69 +561,99 @@ namespace RTC
 			template<typename... States>
 			void AssertState(States... expectedStates) const;
 
-			template<typename... States>
-			void AssertNotState(States... unexpectedStates) const;
-
 			/**
-			 * Returns true if there is a TCB, and false otherwise (and reports an
-			 * error).
+			 * @returns `true` if there is a TCB, and `false` otherwise (and reports an
+			 *   error).
 			 */
-			bool ValidateHasTcb();
+			[[nodiscard]] bool ValidateHasTcb();
 
 			void AssertHasTcb() const;
 
 			void AssertIsConsistent() const;
 
-			/* Pure virtual methods inherited from PacketSender::Listener. */
 		public:
+			// Pure virtual methods inherited from PacketSender::Listener.
+
 			void OnPacketSenderPacketSent(PacketSender* packetSender, const Packet* packet, bool sent) override;
 
-			/* Pure virtual methods inherited from BackoffTimerHandleInterface::Listener. */
 		public:
+			// Pure virtual methods inherited from BackoffTimerHandleInterface::Listener.
+
 			void OnBackoffTimer(
 			  BackoffTimerHandleInterface* backoffTimer, int64_t& baseTimeoutMs, bool& stop) override;
 
-			/* Pure virtual methods inherited from TransmissionControlBlockContextInterface::Listener. */
 		public:
+			// Pure virtual methods inherited from TransmissionControlBlockContextInterface::Listener.
+
 			void OnTransmissionControlBlockTooManyTxErrors() override;
 
 		private:
-			// SCTP options given in the constructor.
+			/**
+			 * SCTP options given in the constructor.
+			 */
 			SctpOptions sctpOptions;
-			// Listener. It's a `AssociationListenerDeferrer` which implements
-			// `AssociationListenerInterface`.
+			/**
+			 * Listener. It's an `AssociationListenerDeferrer` which implements
+			 * `AssociationListenerInterface`.
+			 */
 			AssociationListenerDeferrer associationListenerDeferrer;
 			SharedInterface* const shared;
-			// SCTP association internal state.
+			/**
+			 * SCTP association internal state.
+			 */
 			State state{ State::NEW };
-			// Packet sender.
+			/**
+			 * Packet sender.
+			 */
 			PacketSender packetSender;
-			// The actual send queue implementation. As data can be sent before the
-			// connection is established, this component is not in the TCB.
+			/**
+			 * The actual send queue implementation. As data can be sent before the
+			 * connection is established, this component is not in the TCB.
+			 */
 			RoundRobinSendQueue sendQueue;
-			// To keep settings between sending of INIT chunk and establishment of
-			// the connection.
+			/**
+			 * To keep settings between sending of INIT chunk and establishment of
+			 * the connection.
+			 */
 			PreTransmissionControlBlock preTcb;
-			// Once the SCTP association is established a Transmission Control Block
-			// is created.
+			/**
+			 * Once the SCTP association is established a Transmission Control Block
+			 * is created.
+			 */
 			std::unique_ptr<TransmissionControlBlock> tcb;
-			// Private metrics.
+			/**
+			 * Private metrics.
+			 */
 			AssociationPrivateMetrics privateMetrics;
-			// T1-init timer.
+			/**
+			 * T1-init timer.
+			 */
 			const std::unique_ptr<BackoffTimerHandleInterface> t1InitTimer;
-			// T1-cookie timer.
+			/**
+			 * T1-cookie timer.
+			 */
 			const std::unique_ptr<BackoffTimerHandleInterface> t1CookieTimer;
-			// T2-shutdown timer.
+			/**
+			 * T2-shutdown timer.
+			 */
 			const std::unique_ptr<BackoffTimerHandleInterface> t2ShutdownTimer;
-			// Max SCTP packet length.
+			/**
+			 * Max SCTP packet length.
+			 */
 			const size_t maxPacketLength;
-			// Whether this is DataChannel based SCTP.
+			/**
+			 * Whether this is DataChannel based SCTP.
+			 */
 			const bool isDataChannel;
-			// Whether `MayConnect()` should be called when SCTP data is received.
-			// See the constructor for details.
+			/**
+			 * Whether `MayConnect()` should be called when SCTP data is received.
+			 * See the constructor for details.
+			 */
 			const bool mayConnectOnReceivedSctpData;
-			// Per-association random secret key used to authenticate the State Cookies
-			// we generate when `SctpOptions::requireAuthenticatedCookie` is enabled.
+			/**
+			 * Per-association random secret key used to authenticate the State Cookies
+			 * we generate when `SctpOptions::requireAuthenticatedCookie` is enabled.
+			 */
 			uint8_t stateCookieSecret[Association::StateCookieSecretLength]{};
 		};
 	} // namespace SCTP

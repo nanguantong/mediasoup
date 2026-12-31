@@ -140,6 +140,7 @@ common_sources = [
   'src/DepLibSRTP.cpp',
   'src/DepLibUV.cpp',
   'src/DepOpenSSL.cpp',
+  'src/FbsConversions.cpp',
   'src/Logger.cpp',
   'src/MediaSoupErrors.cpp',
   'src/Settings.cpp',
@@ -160,18 +161,18 @@ common_sources = [
   'src/handles/TimerHandle.cpp',
   'src/handles/UdpSocketHandle.cpp',
   'src/handles/UnixStreamSocketHandle.cpp',
-  'src/Channel/ChannelNotifier.cpp',
-  'src/Channel/ChannelRequest.cpp',
-  'src/Channel/ChannelMessageRegistrator.cpp',
-  'src/Channel/ChannelNotification.cpp',
-  'src/Channel/ChannelSocket.cpp',
+  'src/channel/ChannelNotifier.cpp',
+  'src/channel/ChannelRequest.cpp',
+  'src/channel/ChannelMessageRegistrator.cpp',
+  'src/channel/ChannelNotification.cpp',
+  'src/channel/ChannelSocket.cpp',
   'src/RTC/ActiveSpeakerObserver.cpp',
   'src/RTC/AudioLevelObserver.cpp',
   'src/RTC/Consumer.cpp',
+  'src/RTC/ConsumerTypes.cpp',
   'src/RTC/DataConsumer.cpp',
   'src/RTC/DataProducer.cpp',
   'src/RTC/DirectTransport.cpp',
-  'src/RTC/DtlsTransport.cpp',
   'src/RTC/KeyFrameRequestManager.cpp',
   'src/RTC/NackGenerator.cpp',
   'src/RTC/PipeTransport.cpp',
@@ -194,7 +195,7 @@ common_sources = [
   'src/RTC/PipeProducerStreamManager.cpp',
   'src/RTC/SimpleProducerStreamManager.cpp',
   'src/RTC/SimulcastProducerStreamManager.cpp',
-  'src/RTC/SrtpSession.cpp',
+  'src/RTC/StatsCollector.cpp',
   'src/RTC/SubchannelsCodec.cpp',
   'src/RTC/SvcProducerStreamManager.cpp',
   'src/RTC/TcpConnection.cpp',
@@ -204,17 +205,6 @@ common_sources = [
   'src/RTC/UdpSocket.cpp',
   'src/RTC/WebRtcServer.cpp',
   'src/RTC/WebRtcTransport.cpp',
-  'src/RTC/RtpDictionaries/Parameters.cpp',
-  'src/RTC/RtpDictionaries/RtcpFeedback.cpp',
-  'src/RTC/RtpDictionaries/RtcpParameters.cpp',
-  'src/RTC/RtpDictionaries/RtpCodecMimeType.cpp',
-  'src/RTC/RtpDictionaries/RtpCodecParameters.cpp',
-  'src/RTC/RtpDictionaries/RtpEncodingParameters.cpp',
-  'src/RTC/RtpDictionaries/RtpHeaderExtensionParameters.cpp',
-  'src/RTC/RtpDictionaries/RtpHeaderExtensionUri.cpp',
-  'src/RTC/RtpDictionaries/RtpParameters.cpp',
-  'src/RTC/RtpDictionaries/RtpRtxParameters.cpp',
-  'src/RTC/SctpDictionaries/SctpStreamParameters.cpp',
   'src/RTC/BWE/AimdRateControl.cpp',
   'src/RTC/BWE/AlrDetector.cpp',
   'src/RTC/BWE/BitrateAllocator.cpp',
@@ -246,12 +236,16 @@ common_sources = [
   'src/RTC/ICE/IceCandidate.cpp',
   'src/RTC/ICE/IceServer.cpp',
   'src/RTC/ICE/StunPacket.cpp',
+  'src/RTC/DTLS/DtlsTransport.cpp',
+  'src/RTC/DTLS/DtlsTypes.cpp',
   'src/RTC/RTP/Packet.cpp',
   'src/RTC/RTP/RetransmissionBuffer.cpp',
+  'src/RTC/RTP/RtpRateCalculator.cpp',
   'src/RTC/RTP/RtpStream.cpp',
   'src/RTC/RTP/RtpStreamRecv.cpp',
   'src/RTC/RTP/RtpStreamSend.cpp',
-  'src/RTC/RTP/RtxStream.cpp',
+  'src/RTC/RTP/RtpTypes.cpp',
+  'src/RTC/RTP/RtxStreamRecv.cpp',
   'src/RTC/RTP/PacketUtils.cpp',
   'src/RTC/RTP/Codecs/AV1.cpp',
   'src/RTC/RTP/Codecs/H264.cpp',
@@ -283,6 +277,7 @@ common_sources = [
   'src/RTC/RTCP/packet/extendedReports/DlrrExtendedReport.cpp',
   'src/RTC/RTCP/packet/extendedReports/RrtExtendedReport.cpp',
   'src/RTC/RTCP/packet/extendedReports/UnknownExtendedReport.cpp',
+  'src/RTC/SRTP/SrtpSession.cpp',
   'src/RTC/SCTP/association/Association.cpp',
   'src/RTC/SCTP/association/AssociationListenerDeferrer.cpp',
   'src/RTC/SCTP/association/Capabilities.cpp',
@@ -361,6 +356,7 @@ common_sources = [
   'src/RTC/SCTP/public/AssociationMetrics.cpp',
   'src/RTC/SCTP/public/SctpOptions.cpp',
   'src/RTC/SCTP/public/Message.cpp',
+  'src/RTC/SCTP/public/SctpTypes.cpp',
 ]
 
 libuv_proj = subproject(
@@ -484,7 +480,7 @@ mock_sources = [
   'mocks/src/MockShared.cpp',
   'mocks/src/handles/MockBackoffTimerHandle.cpp',
   'mocks/src/handles/MockTimerHandle.cpp',
-  'mocks/src/Channel/MockChannelMessageRegistrator.cpp',
+  'mocks/src/channel/MockChannelMessageRegistrator.cpp',
   'mocks/src/RTC/SCTP/association/MockTransmissionControlBlockContext.cpp',
 ]
 
@@ -503,7 +499,6 @@ test_sources = [
   'test/src/RTC/TestRateCalculator.cpp',
   'test/src/RTC/TestRemoteCaptureTimeEstimator.cpp',
   'test/src/RTC/TestRemoteClockOffsetEstimator.cpp',
-  'test/src/RTC/TestRtpEncodingParameters.cpp',
   'test/src/RTC/TestRttCalculator.cpp',
   'test/src/RTC/TestSeqManager.cpp',
   'test/src/RTC/TestSubchannelsCodec.cpp',
@@ -540,15 +535,19 @@ test_sources = [
   'test/src/RTC/ICE/iceCommon.cpp',
   'test/src/RTC/ICE/TestIceServer.cpp',
   'test/src/RTC/ICE/TestStunPacket.cpp',
+  'test/src/RTC/DTLS/TestDtlsTransport.cpp',
   'test/src/RTC/RTP/rtpCommon.cpp',
+  'test/src/RTC/RTP/rtpTypesHelpers.cpp',
   'test/src/RTC/RTP/TestPacket.cpp',
   'test/src/RTC/RTP/TestRetransmissionBuffer.cpp',
   'test/src/RTC/RTP/TestRtpStreamSend.cpp',
   'test/src/RTC/RTP/TestRtpStreamRecv.cpp',
+  'test/src/RTC/RTP/TestRtpTypes.cpp',
   'test/src/RTC/RTP/TestPacketUtils.cpp',
   'test/src/RTC/RTP/Codecs/TestAV1.cpp',
   'test/src/RTC/RTP/Codecs/TestDependencyDescriptorPayloadDescriptor.cpp',
   'test/src/RTC/RTP/Codecs/TestH264.cpp',
+  'test/src/RTC/RTP/Codecs/TestPictureIdUnwrapper.cpp',
   'test/src/RTC/RTP/Codecs/TestVP8.cpp',
   'test/src/RTC/RTP/Codecs/TestVP9.cpp',
   'test/src/RTC/RTP/Codecs/TestDependencyDescriptor.cpp',
@@ -570,6 +569,7 @@ test_sources = [
   'test/src/RTC/RTCP/packet/extendedReports/TestDlrrExtendedReport.cpp',
   'test/src/RTC/RTCP/packet/extendedReports/TestRrtExtendedReport.cpp',
   'test/src/RTC/RTCP/packet/extendedReports/TestUnknownExtendedReport.cpp',
+  'test/src/RTC/SRTP/TestSrtpSession.cpp',
   'test/src/RTC/SCTP/sctpCommon.cpp',
   'test/src/RTC/SCTP/association/TestAssociation.cpp',
   'test/src/RTC/SCTP/association/TestCapabilities.cpp',
@@ -655,83 +655,85 @@ test_sources = [
   'test/src/Utils/TestUnwrappedSequenceNumber.cpp',
 ]
 
-mediasoup_worker_test = executable(
-  'mediasoup-worker-test',
-  build_by_default: false,
-  install: true,
-  install_tag: 'mediasoup-worker-test',
-  dependencies: dependencies,
-  sources: common_sources + test_sources + mock_sources,
-  include_directories: include_directories('include'),
-  cpp_args: cpp_args,
-  override_options: werror_override_options,
-)
+if get_option('ms_build_tests')
+  mediasoup_worker_test = executable(
+    'mediasoup-worker-test',
+    build_by_default: false,
+    install: true,
+    install_tag: 'mediasoup-worker-test',
+    dependencies: dependencies,
+    sources: common_sources + test_sources + mock_sources,
+    include_directories: include_directories('include'),
+    cpp_args: cpp_args,
+    override_options: werror_override_options,
+  )
 
-test(
-  'mediasoup-worker-test',
-  mediasoup_worker_test,
-  workdir: meson.project_source_root(),
-)
+  test(
+    'mediasoup-worker-test',
+    mediasoup_worker_test,
+    workdir: meson.project_source_root(),
+  )
 
-mediasoup_worker_test_asan_address = executable(
-  'mediasoup-worker-test-asan-address',
-  build_by_default: false,
-  install: true,
-  install_tag: 'mediasoup-worker-test-asan-address',
-  dependencies: dependencies,
-  sources: common_sources + test_sources + mock_sources,
-  include_directories: include_directories('include'),
-  cpp_args: cpp_args + [
-    '-g',
-    '-O3',
-    '-fno-omit-frame-pointer',
-    '-fsanitize=address',
-  ],
-  link_args: [
-    '-fsanitize=address',
-  ],
-  override_options: werror_override_options,
-)
+  mediasoup_worker_test_asan_address = executable(
+    'mediasoup-worker-test-asan-address',
+    build_by_default: false,
+    install: true,
+    install_tag: 'mediasoup-worker-test-asan-address',
+    dependencies: dependencies,
+    sources: common_sources + test_sources + mock_sources,
+    include_directories: include_directories('include'),
+    cpp_args: cpp_args + [
+      '-g',
+      '-O3',
+      '-fno-omit-frame-pointer',
+      '-fsanitize=address',
+    ],
+    link_args: [
+      '-fsanitize=address',
+    ],
+    override_options: werror_override_options,
+  )
 
-test(
-  'mediasoup-worker-test-asan-address',
-  mediasoup_worker_test_asan_address,
-  workdir: meson.project_source_root(),
-)
+  test(
+    'mediasoup-worker-test-asan-address',
+    mediasoup_worker_test_asan_address,
+    workdir: meson.project_source_root(),
+  )
 
-mediasoup_worker_test_asan_undefined = executable(
-  'mediasoup-worker-test-asan-undefined',
-  build_by_default: false,
-  install: true,
-  install_tag: 'mediasoup-worker-test-asan-undefined',
-  dependencies: dependencies,
-  sources: common_sources + test_sources + mock_sources,
-  include_directories: include_directories('include'),
-  cpp_args: cpp_args + [
-    '-g',
-    '-O3',
-    '-fno-omit-frame-pointer',
-    '-fsanitize=undefined',
-  ],
-  link_args: [
-    '-fsanitize=undefined',
-  ],
-  override_options: werror_override_options,
-)
+  mediasoup_worker_test_asan_undefined = executable(
+    'mediasoup-worker-test-asan-undefined',
+    build_by_default: false,
+    install: true,
+    install_tag: 'mediasoup-worker-test-asan-undefined',
+    dependencies: dependencies,
+    sources: common_sources + test_sources + mock_sources,
+    include_directories: include_directories('include'),
+    cpp_args: cpp_args + [
+      '-g',
+      '-O3',
+      '-fno-omit-frame-pointer',
+      '-fsanitize=undefined',
+    ],
+    link_args: [
+      '-fsanitize=undefined',
+    ],
+    override_options: werror_override_options,
+  )
 
-test(
-  'mediasoup-worker-test-asan-undefined',
-  mediasoup_worker_test_asan_undefined,
-  workdir: meson.project_source_root(),
-)
+  test(
+    'mediasoup-worker-test-asan-undefined',
+    mediasoup_worker_test_asan_undefined,
+    workdir: meson.project_source_root(),
+  )
+endif
 
 fuzzer_sources = [
   'fuzzer/src/fuzzer.cpp',
   'fuzzer/src/FuzzerUtils.cpp',
-  'fuzzer/src/RTC/FuzzerDtlsTransport.cpp',
   'fuzzer/src/RTC/FuzzerRateCalculator.cpp',
   'fuzzer/src/RTC/FuzzerSeqManager.cpp',
   'fuzzer/src/RTC/ICE/FuzzerStunPacket.cpp',
+  'fuzzer/src/RTC/DTLS/FuzzerDtlsTransport.cpp',
   'fuzzer/src/RTC/RTP/FuzzerPacket.cpp',
   'fuzzer/src/RTC/RTP/FuzzerRetransmissionBuffer.cpp',
   'fuzzer/src/RTC/RTP/FuzzerRtpStreamSend.cpp',
@@ -810,22 +812,26 @@ fuzzer_sources = [
   'fuzzer/src/RTC/SCTP/packet/parameters/FuzzerZeroChecksumAcceptableParameter.cpp',
 ]
 
-executable(
-  'mediasoup-worker-fuzzer',
-  build_by_default: false,
-  install: true,
-  install_tag: 'mediasoup-worker-fuzzer',
-  dependencies: dependencies,
-  sources: common_sources + fuzzer_sources + mock_sources,
-  include_directories: include_directories('include'),
-  cpp_args: cpp_args + [
-    '-g',
-    '-O3',
-    '-fno-omit-frame-pointer',
-    '-fsanitize=address,undefined,fuzzer',
-  ],
-  link_args: [
-    '-fsanitize=address,undefined,fuzzer',
-  ],
-  override_options: werror_override_options,
-)
+# NOTE: Also declared with `ms_build_tests` so that the compile_commands.json of
+# that build, the one that clang-tidy uses, has the fuzzer files too.
+if get_option('ms_build_fuzzer') or get_option('ms_build_tests')
+  executable(
+    'mediasoup-worker-fuzzer',
+    build_by_default: false,
+    install: true,
+    install_tag: 'mediasoup-worker-fuzzer',
+    dependencies: dependencies,
+    sources: common_sources + fuzzer_sources + mock_sources,
+    include_directories: include_directories('include'),
+    cpp_args: cpp_args + [
+      '-g',
+      '-O3',
+      '-fno-omit-frame-pointer',
+      '-fsanitize=address,undefined,fuzzer',
+    ],
+    link_args: [
+      '-fsanitize=address,undefined,fuzzer',
+    ],
+    override_options: werror_override_options,
+  )
+endif

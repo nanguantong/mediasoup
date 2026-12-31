@@ -8,7 +8,7 @@
 
 SCENARIO("Utils::Crypto", "[utils][crypto]")
 {
-	SECTION("GetCRC32()")
+	SECTION("Crypto::GetCRC32()")
 	{
 		const std::array<uint8_t, 0> dataEmpty{};
 		const uint8_t dataZero[] = { 0 };
@@ -25,7 +25,7 @@ SCENARIO("Utils::Crypto", "[utils][crypto]")
 		REQUIRE(Utils::Crypto::GetCRC32(dataRandom, sizeof(dataRandom)) == 0xEEE31378);
 	}
 
-	SECTION("GetCRC32c()")
+	SECTION("Crypto::GetCRC32c()")
 	{
 		// Tests copied from dcSCTP code in libwebrtc:
 		// https://webrtc.googlesource.com/src//+/refs/heads/main/net/dcsctp/packet/crc32c_test.cc
@@ -78,7 +78,7 @@ SCENARIO("Utils::Crypto", "[utils][crypto]")
 		REQUIRE(Utils::Crypto::GetCRC32c(dataSCSICommandPDU, sizeof(dataSCSICommandPDU)) == 0x563A96D9);
 	}
 
-	SECTION("GetCRC32() and GetCRC32c() match a byte at a time reference")
+	SECTION("Crypto::GetCRC32() and Crypto::GetCRC32c() match a byte at a time reference")
 	{
 		// Guards the slice-by-8 implementations against regressions at the 8 byte block
 		// boundary and on unaligned input. Deliberately table free so that it shares
@@ -90,7 +90,7 @@ SCENARIO("Utils::Crypto", "[utils][crypto]")
 
 			for (size_t i{ 0 }; i < size; ++i)
 			{
-				uint32_t byte{ static_cast<uint32_t>((crc ^ data[i]) & 0xFF) };
+				uint32_t byte{ (crc ^ data[i]) & 0xFF };
 
 				for (size_t bit{ 0 }; bit < 8; ++bit)
 				{
@@ -111,6 +111,8 @@ SCENARIO("Utils::Crypto", "[utils][crypto]")
 			       (((result >> 16) & 0xff) << 8) | ((result >> 24) & 0xff);
 		};
 
+		// NOTE: A constant seed makes the test reproducible.
+		// NOLINTNEXTLINE(bugprone-random-generator-seed)
 		std::mt19937 rng{ 20240101 };
 		std::array<uint8_t, 1024 + 8> buffer{};
 
@@ -156,7 +158,7 @@ SCENARIO("Utils::Crypto::GetRandomUInt()", "[utils][crypto]")
 		const auto randomNumber =
 		  Utils::Crypto::GetRandomUInt<uint32_t>(0, std::numeric_limits<uint32_t>::max());
 
-		REQUIRE(randomUint32Numbers.find(randomNumber) == randomUint32Numbers.end());
+		REQUIRE(!randomUint32Numbers.contains(randomNumber));
 
 		randomUint32Numbers.insert(randomNumber);
 	}
@@ -166,7 +168,7 @@ SCENARIO("Utils::Crypto::GetRandomUInt()", "[utils][crypto]")
 		const auto randomNumber =
 		  Utils::Crypto::GetRandomUInt<uint64_t>(0, std::numeric_limits<uint64_t>::max());
 
-		REQUIRE(randomUint64Numbers.find(randomNumber) == randomUint64Numbers.end());
+		REQUIRE(!randomUint64Numbers.contains(randomNumber));
 
 		randomUint64Numbers.insert(randomNumber);
 	}

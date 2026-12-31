@@ -22,7 +22,7 @@ namespace sctpCommon
 {
 	// NOTE: We need to declare them here with `extern` and then define them in
 	// sctpCommon.cpp.
-	// NOTE: Random size buffers because anyway we use sizeof(XxxxBuffer).
+	// NOTE: Random size buffers because anyway we use `sizeof(XxxxBuffer)`.
 	// NOTE: The `alignas(4)` must match the one in the definitions in
 	// sctpCommon.cpp. Without it, the compiler may assume that these arrays have
 	// a larger alignment (on x86_64 an array of 16 bytes or more is assumed to be
@@ -64,7 +64,7 @@ namespace sctpCommon
 		REQUIRE(packet->GetBufferLength() == bufferLength);                                                  \
 		REQUIRE(packet->GetLength() != 0);                                                                   \
 		REQUIRE(packet->GetLength() == length);                                                              \
-		REQUIRE(packet->GetAvailableLength() == packet->GetBufferLength() - packet->GetLength());            \
+		REQUIRE(packet->GetAvailableBufferLength() == packet->GetBufferLength() - packet->GetLength());      \
 		REQUIRE(Utils::Byte::IsPaddedTo4Bytes(packet->GetLength()) == true);                                 \
 		REQUIRE(packet->GetSourcePort() == sourcePort);                                                      \
 		REQUIRE(packet->GetDestinationPort() == destinationPort);                                            \
@@ -88,7 +88,7 @@ namespace sctpCommon
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define CHECK_SCTP_CHUNK(                                                                              \
   /*const RTC::SCTP::Chunk**/ chunk,                                                                   \
-  /*uint8_t**/ buffer,                                                                                 \
+  /*const uint8_t**/ buffer,                                                                           \
   /*size_t*/ bufferLength,                                                                             \
   /*size_t*/ length,                                                                                   \
   /*RTC::SCTP::Chunk::ChunkType*/ chunkType,                                                           \
@@ -119,7 +119,7 @@ namespace sctpCommon
 		REQUIRE(                                                                                           \
 		  Utils::Byte::PadTo4Bytes(static_cast<size_t>(Utils::Byte::Get2Bytes(chunk->GetBuffer(), 2))) ==  \
 		  length);                                                                                         \
-		REQUIRE(chunk->GetAvailableLength() == chunk->GetBufferLength() - chunk->GetLength());             \
+		REQUIRE(chunk->GetAvailableBufferLength() == chunk->GetBufferLength() - chunk->GetLength());       \
 		REQUIRE(Utils::Byte::IsPaddedTo4Bytes(chunk->GetLength()) == true);                                \
 		REQUIRE(chunk->GetType() == chunkType);                                                            \
 		REQUIRE(chunk->HasUnknownType() == unknownType);                                                   \
@@ -193,7 +193,8 @@ namespace sctpCommon
 		  Utils::Byte::PadTo4Bytes(                                                                    \
 		    static_cast<size_t>(Utils::Byte::Get2Bytes(parameter->GetBuffer(), 2))) == length);        \
 		REQUIRE(                                                                                       \
-		  parameter->GetAvailableLength() == parameter->GetBufferLength() - parameter->GetLength());   \
+		  parameter->GetAvailableBufferLength() ==                                                     \
+		  parameter->GetBufferLength() - parameter->GetLength());                                      \
 		REQUIRE(Utils::Byte::IsPaddedTo4Bytes(parameter->GetLength()) == true);                        \
 		REQUIRE(parameter->GetType() == parameterType);                                                \
 		REQUIRE(parameter->HasUnknownType() == unknownType);                                           \
@@ -241,7 +242,8 @@ namespace sctpCommon
 		  Utils::Byte::PadTo4Bytes(                                                                      \
 		    static_cast<size_t>(Utils::Byte::Get2Bytes(errorCause->GetBuffer(), 2))) == length);         \
 		REQUIRE(                                                                                         \
-		  errorCause->GetAvailableLength() == errorCause->GetBufferLength() - errorCause->GetLength());  \
+		  errorCause->GetAvailableBufferLength() ==                                                      \
+		  errorCause->GetBufferLength() - errorCause->GetLength());                                      \
 		REQUIRE(Utils::Byte::IsPaddedTo4Bytes(errorCause->GetLength()) == true);                         \
 		REQUIRE(errorCause->GetCode() == causeCode);                                                     \
 		REQUIRE(errorCause->HasUnknownCode() == unknownCode);                                            \

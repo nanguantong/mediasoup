@@ -1,28 +1,32 @@
 #include "common.hpp"
+#include "RTC/Consts.hpp"
+#include "RTC/RTP/Codecs/AV1.hpp"
 #include "RTC/RTP/Codecs/DependencyDescriptor.hpp"
+#include "RTC/RTP/Codecs/H264.hpp"
+#include "RTC/RTP/Codecs/PictureIdUnwrapper.hpp"
+#include "RTC/RTP/Codecs/VP8.hpp"
+#include "RTC/RTP/Codecs/VP9.hpp"
 #include "RTC/RTP/Packet.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
+#include "Utils.hpp"
 #include "test/include/RTC/RTP/rtpCommon.hpp"
 #include <catch2/catch_test_macros.hpp>
-#include <cstring> // std::memcpy(), std::memset()
+#include <cstring> // std::memcmp(), std::memcpy(), std::memset()
 #include <vector>
-
-namespace
-{
-	constexpr uint8_t DependencyDescriptorId{ static_cast<uint8_t>(
-		RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR) };
-} // namespace
 
 SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 {
+	constexpr uint8_t DependencyDescriptorId{ static_cast<uint8_t>(
+		RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR) };
+
 	// Creates a packet carrying the given descriptor in a Dependency Descriptor
 	// RTP header extension `reservedLen` bytes long, which is the room the
 	// Producer makes in it for the Consumers to rewrite the descriptor.
 	const auto createPacket =
 	  [](const uint8_t* data, uint8_t len, uint8_t reservedLen) -> std::unique_ptr<RTC::RTP::Packet>
 	{
-		std::unique_ptr<RTC::RTP::Packet> packet{
-			RTC::RTP::Packet::Factory(rtpCommon::FactoryBuffer, sizeof(rtpCommon::FactoryBuffer)),
-		};
+		std::unique_ptr<RTC::RTP::Packet> packet{ RTC::RTP::Packet::Factory(
+			rtpCommon::FactoryBuffer, sizeof(rtpCommon::FactoryBuffer)) };
 
 		REQUIRE(packet);
 
@@ -31,7 +35,9 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		std::memcpy(value, data, len);
 
 		const std::vector<RTC::RTP::Packet::Extension> extensions{
-			{ RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR, DependencyDescriptorId, reservedLen, value }
+			{ RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR,
+			 DependencyDescriptorId, reservedLen,
+			 value }
 		};
 
 		REQUIRE(packet->SetExtensions(RTC::RTP::Packet::ExtensionsForm::Auto, extensions) == true);
@@ -48,7 +54,7 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 	{
 		uint8_t len;
 
-		const uint8_t* value = packet->GetExtensionValue(DependencyDescriptorId, len);
+		const uint8_t* const value = packet->GetExtensionValue(DependencyDescriptorId, len);
 
 		REQUIRE(value);
 
@@ -57,63 +63,61 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 
 	SECTION("parse")
 	{
-		/**
-		 * Taken from https://issues.webrtc.org/issues/42225660.
-		 *
-		 * {
-		 *     "startOfFrame" : true,
-		 *     "endOfFrame" : false,
-		 *     "frameDependencyTemplateId" : 0,
-		 *     "frameNumber" : 303,
-		 *     "templateStructure": {
-		 *         "templateIdOffset" : 0,
-		 *         "templateInfo" : {
-		 *           "0" : {
-		 *             "spatialId" : 0,
-		 *             "temporalId" : 0,
-		 *             "dti" : [ "SWITCH", "SWITCH", "SWITCH" ],
-		 *             "fdiff" : [],
-		 *               "chains" : [0]
-		 *           },
-		 *           "1" : {
-		 *             "spatialId" : 0,
-		 *             "temporalId" : 0,
-		 *             "dti" : [ "SWITCH", "SWITCH", "SWITCH" ],
-		 *             "fdiff" : [4],
-		 *             "chains" : [4]
-		 *           },
-		 *           "2" : {
-		 *             "spatialId" : 0,
-		 *             "temporalId" : 1,
-		 *             "dti" : [ "NOT_PRESENT", "DISCARDABLE", "SWITCH" ],
-		 *             "fdiff" : [2],
-		 *             "chains" : [2]
-		 *           },
-		 *           "3" : {
-		 *             "spatialId" : 0,
-		 *             "temporalId" : 2,
-		 *             "dti" : [ "NOT_PRESENT", "NOT_PRESENT", "DISCARDABLE" ],
-		 *             "fdiff" : [1],
-		 *               "chains" : [1]
-		 *           },
-		 *           "4" : {
-		 *             "spatialId" : 0,
-		 *             "temporalId" : 2,
-		 *             "dti" : [ "NOT_PRESENT", "NOT_PRESENT", "DISCARDABLE" ],
-		 *             "fdiff" : [1],
-		 *             "chains" : [3]
-		 *           }
-		 *         },
-		 *         "decodeTargetInfo" : {
-		 *           "0" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 0 },
-		 *           "1" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 1 },
-		 *           "2" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 2 }
-		 *         },
-		 *         "maxSpatialId" : 0,
-		 *         "maxTemporalId" : 2
-		 *         }
-		 * }
-		 */
+		// Taken from https://issues.webrtc.org/issues/42225660.
+		//
+		// {
+		//     "startOfFrame" : true,
+		//     "endOfFrame" : false,
+		//     "frameDependencyTemplateId" : 0,
+		//     "frameNumber" : 303,
+		//     "templateStructure": {
+		//         "templateIdOffset" : 0,
+		//         "templateInfo" : {
+		//           "0" : {
+		//             "spatialId" : 0,
+		//             "temporalId" : 0,
+		//             "dti" : [ "SWITCH", "SWITCH", "SWITCH" ],
+		//             "fdiff" : [],
+		//               "chains" : [0]
+		//           },
+		//           "1" : {
+		//             "spatialId" : 0,
+		//             "temporalId" : 0,
+		//             "dti" : [ "SWITCH", "SWITCH", "SWITCH" ],
+		//             "fdiff" : [4],
+		//             "chains" : [4]
+		//           },
+		//           "2" : {
+		//             "spatialId" : 0,
+		//             "temporalId" : 1,
+		//             "dti" : [ "NOT_PRESENT", "DISCARDABLE", "SWITCH" ],
+		//             "fdiff" : [2],
+		//             "chains" : [2]
+		//           },
+		//           "3" : {
+		//             "spatialId" : 0,
+		//             "temporalId" : 2,
+		//             "dti" : [ "NOT_PRESENT", "NOT_PRESENT", "DISCARDABLE" ],
+		//             "fdiff" : [1],
+		//               "chains" : [1]
+		//           },
+		//           "4" : {
+		//             "spatialId" : 0,
+		//             "temporalId" : 2,
+		//             "dti" : [ "NOT_PRESENT", "NOT_PRESENT", "DISCARDABLE" ],
+		//             "fdiff" : [1],
+		//             "chains" : [3]
+		//           }
+		//         },
+		//         "decodeTargetInfo" : {
+		//           "0" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 0 },
+		//           "1" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 1 },
+		//           "2" : { "protectedBy" : 0, "spatialId" : 0, "temporalId" : 2 }
+		//         },
+		//         "maxSpatialId" : 0,
+		//         "maxTemporalId" : 2
+		//         }
+		// }
 
 		// clang-format off
 		const uint8_t data[] =
@@ -141,134 +145,313 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		std::vector<uint8_t> fdiffChains;
 
 		REQUIRE(templateStructure->templateLayers.size() == 5);
+
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[0].spatialLayer == 0);
 		REQUIRE(templateStructure->templateLayers[0].temporalLayer == 0);
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		dtis = { RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[0].decodeTargetIndications == dtis);
 
 		fdiffs = {};
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[0].frameDiffs == fdiffs);
 
 		fdiffChains = { 0 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[0].frameDiffChains == fdiffChains);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[1].spatialLayer == 0);
 		REQUIRE(templateStructure->templateLayers[1].temporalLayer == 0);
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		dtis = { RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[1].decodeTargetIndications == dtis);
 
 		fdiffs = { 4 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[1].frameDiffs == fdiffs);
 
 		fdiffChains = { 4 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[1].frameDiffChains == fdiffChains);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[2].spatialLayer == 0);
 		REQUIRE(templateStructure->templateLayers[2].temporalLayer == 1);
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		dtis = { RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::NOT_PRESENT,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::DISCARDABLE,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::SWITCH };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[2].decodeTargetIndications == dtis);
 
 		fdiffs = { 2 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[2].frameDiffs == fdiffs);
 
 		fdiffChains = { 2 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[2].frameDiffChains == fdiffChains);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[3].spatialLayer == 0);
 		REQUIRE(templateStructure->templateLayers[3].temporalLayer == 2);
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		dtis = { RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::NOT_PRESENT,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::NOT_PRESENT,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::DISCARDABLE };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[3].decodeTargetIndications == dtis);
 
 		fdiffs = { 1 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[3].frameDiffs == fdiffs);
 
 		fdiffChains = { 1 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[3].frameDiffChains == fdiffChains);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[4].spatialLayer == 0);
 		REQUIRE(templateStructure->templateLayers[4].temporalLayer == 2);
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		dtis = { RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::NOT_PRESENT,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::NOT_PRESENT,
 		         RTC::RTP::Codecs::DependencyDescriptor::DecodeTargetIndication::DISCARDABLE };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[4].decodeTargetIndications == dtis);
 
 		fdiffs = { 1 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[4].frameDiffs == fdiffs);
 
 		fdiffChains = { 3 };
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		REQUIRE(templateStructure->templateLayers[4].frameDiffChains == fdiffChains);
+	}
+
+	// The decode target count is `dt_cnt_minus_one` plus one, so a descriptor
+	// may declare up to 32 of them and the bitmask of every one being active is
+	// built by shifting that many bits.
+	SECTION("a structure declaring the highest decode target counts is parsed")
+	{
+		// Key frame carrying a template dependency structure with a single
+		// template, whose decode target indications are all "switch", no frame
+		// diffs and no chains.
+		//
+		// NOTE: The decode target count goes in the five bits right after the
+		// first three bytes and the five extended descriptor field flags, that
+		// is, in the low five bits of the fifth byte.
+
+		// 31 decode targets, where the bitmask is the highest value an int holds.
+		// clang-format off
+		const uint8_t data31[] =
+		{
+			0xC0, 0x00, 0x00, 0x80,
+			0x1E, 0xEA, 0xAA, 0xAA,
+			0xAA, 0xAA, 0xAA, 0xAA,
+			0xAA, 0x00
+		};
+
+		// 32 decode targets, where the bitmask takes every bit of it.
+		const uint8_t data32[] =
+		{
+			0xC0, 0x00, 0x00, 0x80,
+			0x1F, 0xEA, 0xAA, 0xAA,
+			0xAA, 0xAA, 0xAA, 0xAA,
+			0xAA, 0x80, 0x00
+		};
+		// clang-format on
+
+		RTC::RTP::Codecs::DependencyDescriptor::Context context31;
+
+		const auto descriptor31 = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
+		  RTC::RTP::Codecs::DependencyDescriptor::Parse(data31, sizeof(data31), context31));
+
+		REQUIRE(descriptor31);
+		REQUIRE(descriptor31->templateDependencyStructure->decodeTargetCount == 31);
+		REQUIRE(descriptor31->activeDecodeTargetsBitmask == 0x7FFFFFFF);
+
+		RTC::RTP::Codecs::DependencyDescriptor::Context context32;
+
+		const auto descriptor32 = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
+		  RTC::RTP::Codecs::DependencyDescriptor::Parse(data32, sizeof(data32), context32));
+
+		REQUIRE(descriptor32);
+		REQUIRE(descriptor32->templateDependencyStructure->decodeTargetCount == 32);
+		REQUIRE(descriptor32->activeDecodeTargetsBitmask == 0xFFFFFFFF);
+	}
+
+	// The templates of a structure are told one after another by a 2 bits
+	// `next_layer_idc`, which says whether the next one is in the same layer, in
+	// the next temporal one, in the next spatial one or that there is none. A
+	// structure past the number of templates a template id can address, or past
+	// the layer ids a frame can be given, is rejected rather than taken into use
+	// for the frames that follow.
+	SECTION("a structure past the template and layer limits is rejected")
+	{
+		// Builds a key frame descriptor whose template dependency structure
+		// declares the templates told by the given `next_layer_idc` values, one
+		// template per value. It has a single decode target, no frame diffs, no
+		// chains and no render resolutions, so that nothing but the templates
+		// takes room.
+		const auto createStructure = [](const std::vector<uint8_t>& nextLayerIdcs) -> std::vector<uint8_t>
+		{
+			uint8_t buffer[RTC::Consts::TwoByteRtpExtensionMaxLength]{};
+
+			Utils::BitWriter writer(buffer, sizeof(buffer));
+
+			// Mandatory fields: start of frame, end of frame, template id and frame
+			// number.
+			writer.PutBits(1, 1);
+			writer.PutBits(1, 1);
+			writer.PutBits(6, 0);
+			writer.PutBits(16, 0);
+
+			// Extended descriptor field flags, with just the structure present.
+			writer.PutBits(5, 0b10000);
+
+			// Template id offset and decode target count minus one.
+			writer.PutBits(6, 0);
+			writer.PutBits(5, 0);
+
+			for (const auto nextLayerIdc : nextLayerIdcs)
+			{
+				writer.PutBits(2, nextLayerIdc);
+			}
+
+			// Decode target indications, one per template, all of them "switch".
+			for (size_t idx{ 0 }; idx < nextLayerIdcs.size(); ++idx)
+			{
+				writer.PutBits(2, 2);
+			}
+
+			// No frame diffs follow any template.
+			for (size_t idx{ 0 }; idx < nextLayerIdcs.size(); ++idx)
+			{
+				writer.PutBits(1, 0);
+			}
+
+			// No chains, which takes a single bit with a single decode target, and
+			// no render resolutions.
+			writer.PutBits(1, 0);
+			writer.PutBits(1, 0);
+
+			const size_t len = (writer.GetOffset() + 7) / 8;
+
+			return { buffer, buffer + len };
+		};
+
+		// The `next_layer_idc` values of `count` templates, the last of which tells
+		// that there is no other one.
+		const auto nextLayerIdcs = [](size_t count, uint8_t nextLayerIdc) -> std::vector<uint8_t>
+		{
+			REQUIRE(count > 0);
+
+			std::vector<uint8_t> values(count, nextLayerIdc);
+
+			values.back() = 3;
+
+			return values;
+		};
+
+		const auto parse = [](const std::vector<uint8_t>& data) -> bool
+		{
+			RTC::RTP::Codecs::DependencyDescriptor::Context context;
+
+			const auto descriptor = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
+			  RTC::RTP::Codecs::DependencyDescriptor::Parse(data.data(), data.size(), context));
+
+			return descriptor != nullptr;
+		};
+
+		// Every template in the same layer, so that only their number is at play.
+		REQUIRE(parse(
+		  createStructure(nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxTemplates, 0))));
+		REQUIRE(!parse(
+		  createStructure(nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxTemplates + 1, 0))));
+
+		// A template per temporal layer, so that the last one has the highest id.
+		REQUIRE(parse(
+		  createStructure(nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxTemporalIds, 1))));
+		REQUIRE(!parse(createStructure(
+		  nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxTemporalIds + 1, 1))));
+
+		// And the same per spatial layer.
+		REQUIRE(parse(
+		  createStructure(nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxSpatialIds, 2))));
+		REQUIRE(!parse(
+		  createStructure(nextLayerIdcs(RTC::RTP::Codecs::DependencyDescriptor::MaxSpatialIds + 1, 2))));
 	}
 
 	SECTION("serialize")
 	{
-		/**
-		 * <DependencyDescriptor>
-		 * 	startOfFrame: true
-		 * 	endOfFrame: false
-		 * 	frameDependencyTemplateId: 0
-		 * 	frameNumber: 232
-		 * 	templateId: 0
-		 * 	temporalLayer: 0
-		 * 	spatialLayer: 0
-		 * 	<TemplateDependencyStructure>
-		 * 		spatialLayers: 0
-		 * 		temporalLayers: 1
-		 * 		templateIdOffset: 0
-		 * 		decodeTargetCount: 2
-		 * 		<TemplateLayers>
-		 * 		  <FrameDependencyTemplate>
-		 * 		    spatialLayerId: 0
-		 * 		    temporalLayerId: 0
-		 * 		    <DecodeTargetIndications> SS </DecodeTargetIndications>
-		 * 		    <FrameDiffs>  </FrameDiffs>
-		 * 		    <FrameDiffChains> 0 </FrameDiffChains>
-		 * 		  <FrameDependencyTemplate>
-		 * 		  <FrameDependencyTemplate>
-		 * 		    spatialLayerId: 0
-		 * 		    temporalLayerId: 0
-		 * 		    <DecodeTargetIndications> SS </DecodeTargetIndications>
-		 * 		    <FrameDiffs> 2 </FrameDiffs>
-		 * 		    <FrameDiffChains> 2 </FrameDiffChains>
-		 * 		  <FrameDependencyTemplate>
-		 * 		  <FrameDependencyTemplate>
-		 * 		    spatialLayerId: 0
-		 * 		    temporalLayerId: 1
-		 * 		    <DecodeTargetIndications> -D </DecodeTargetIndications>
-		 * 		    <FrameDiffs> 1 </FrameDiffs>
-		 * 		    <FrameDiffChains> 1 </FrameDiffChains>
-		 * 		  <FrameDependencyTemplate>
-		 * 		</TemplateLayers>
-		 * 		</TemplateDependencyStructure>
-		 * </DependencyDescriptor>
-		 */
+		// <DependencyDescriptor>
+		// 	startOfFrame: true
+		// 	endOfFrame: false
+		// 	frameDependencyTemplateId: 0
+		// 	frameNumber: 232
+		// 	templateId: 0
+		// 	temporalLayer: 0
+		// 	spatialLayer: 0
+		// 	<TemplateDependencyStructure>
+		// 		spatialLayers: 0
+		// 		temporalLayers: 1
+		// 		templateIdOffset: 0
+		// 		decodeTargetCount: 2
+		// 		<TemplateLayers>
+		// 		  <FrameDependencyTemplate>
+		// 		    spatialLayerId: 0
+		// 		    temporalLayerId: 0
+		// 		    <DecodeTargetIndications> SS </DecodeTargetIndications>
+		// 		    <FrameDiffs>  </FrameDiffs>
+		// 		    <FrameDiffChains> 0 </FrameDiffChains>
+		// 		  <FrameDependencyTemplate>
+		// 		  <FrameDependencyTemplate>
+		// 		    spatialLayerId: 0
+		// 		    temporalLayerId: 0
+		// 		    <DecodeTargetIndications> SS </DecodeTargetIndications>
+		// 		    <FrameDiffs> 2 </FrameDiffs>
+		// 		    <FrameDiffChains> 2 </FrameDiffChains>
+		// 		  <FrameDependencyTemplate>
+		// 		  <FrameDependencyTemplate>
+		// 		    spatialLayerId: 0
+		// 		    temporalLayerId: 1
+		// 		    <DecodeTargetIndications> -D </DecodeTargetIndications>
+		// 		    <FrameDiffs> 1 </FrameDiffs>
+		// 		    <FrameDiffChains> 1 </FrameDiffChains>
+		// 		  <FrameDependencyTemplate>
+		// 		</TemplateLayers>
+		// 		</TemplateDependencyStructure>
+		// </DependencyDescriptor>
+		//
 		// clang-format off
 		const uint8_t data1[] =
 		{
@@ -289,7 +472,6 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		REQUIRE(dependencyDescriptor->frameNumber == 232);
 
 		// clang-format off
-		//  000000 4D 00 D8
 		const uint8_t data2[] =
 		{
 			0x00, 0x00, 0xE8
@@ -306,7 +488,7 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		// Only decode targets 0 and 1 are kept, which is all of them here.
 		const auto bitmask = dependencyDescriptor->GetDecodeTargetsBitmask(0, 1);
 
-		// activeDecodeTargetsBitmask == 00000011
+		// `activeDecodeTargetsBitmask` == 00000011
 		REQUIRE(bitmask == 3);
 
 		uint8_t buffer[RTC::Consts::TwoByteRtpExtensionMaxLength];
@@ -331,7 +513,7 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 	// A single packet is shared by every Consumer of a Producer, so each of them
 	// rewrites the descriptor, sends the packet and restores it for the next one.
 	//
-	// The RTP header extension holding it is sized once by the Producer, so
+	// The RTP header extension carrying it is sized once by the Producer, so
 	// restoring it must leave the room the next Consumer needs.
 	SECTION("restoring a rewritten descriptor leaves room for the next Consumer")
 	{
@@ -567,7 +749,7 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 
 		REQUIRE(first);
 
-		const auto* firstStructure = first->templateDependencyStructure.get();
+		const auto* const firstStructure = first->templateDependencyStructure.get();
 
 		REQUIRE(firstStructure == dependencyDescriptorContext.templateDependencyStructure.get());
 
@@ -621,16 +803,16 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 
 		REQUIRE(keyFrame);
 
-		// Watches the structure the key frame installed, without holding it.
+		// Watches the structure the key frame installed, without keeping it alive.
 		//
 		// NOTE: Taken before the delta frame is parsed, since `Parse()` hands the
 		// structure of every descriptor back to the stream, so afterwards this
-		// would watch whatever the delta frame holds rather than what it was given.
+		// would watch whatever the delta frame uses rather than what it was given.
 		const std::weak_ptr<RTC::RTP::Codecs::DependencyDescriptor::TemplateDependencyStructure> watched{
 			dependencyDescriptorContext.templateDependencyStructure
 		};
 
-		const auto* installed = dependencyDescriptorContext.templateDependencyStructure.get();
+		const auto* const installed = dependencyDescriptorContext.templateDependencyStructure.get();
 
 		auto deltaFrame = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
 		  RTC::RTP::Codecs::DependencyDescriptor::Parse(
@@ -652,7 +834,7 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		REQUIRE(newKeyFrame);
 		REQUIRE(dependencyDescriptorContext.templateDependencyStructure.get() != installed);
 
-		// The delta frame is the only one left holding it, and still reads it.
+		// The delta frame is the only one left keeping it alive, and still reads it.
 		REQUIRE(!watched.expired());
 		REQUIRE(deltaFrame->templateDependencyStructure.get() == installed);
 		REQUIRE(deltaFrame->GetDecodeTargetsBitmask(0, 1) == 0b11);
@@ -679,22 +861,21 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		};
 		// clang-format on
 
-		/**
-		 * Delta frame of that stream carrying every custom frame dependency field,
-		 * which no capture at hand has:
-		 *
-		 *   start_of_frame:                1
-		 *   end_of_frame:                  1
-		 *   frame_dependency_template_id:  0
-		 *   frame_number:                  232
-		 *   extended field flags:          structure:0 bitmask:1 dtis:1 fdiffs:1 chains:1
-		 *   active_decode_targets_bitmask: 0b11
-		 *   custom dtis:                   switch, required
-		 *   custom frame diffs:            a single 4 bit one, 5
-		 *   custom chains:                 0xA5
-		 *
-		 * Which takes 51 bits, so the last 5 are zero padding.
-		 */
+		// Delta frame of that stream carrying every custom frame dependency field,
+		// which no capture at hand has:
+		//
+		//   start_of_frame:                1
+		//   end_of_frame:                  1
+		//   frame_dependency_template_id:  0
+		//   frame_number:                  232
+		//   extended field flags:          structure:0 bitmask:1 dtis:1 fdiffs:1 chains:1
+		//   active_decode_targets_bitmask: 0b11
+		//   custom dtis:                   switch, required
+		//   custom frame diffs:            a single 4 bit one, 5
+		//   custom chains:                 0xA5
+		//
+		// Which takes 51 bits, so the last 5 are zero padding.
+		//
 		// clang-format off
 		const uint8_t deltaFrameData[] =
 		{
@@ -823,8 +1004,10 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 
 		for (size_t idx{ 0 }; idx < structure->templateLayers.size(); ++idx)
 		{
+			// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 			const auto& templateLayer = structure->templateLayers[idx];
 			const auto& rewrittenTemplateLayer =
+			  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 			  rewrittenStructure.templateDependencyStructure->templateLayers[idx];
 
 			REQUIRE(rewrittenTemplateLayer.spatialLayer == templateLayer.spatialLayer);
@@ -835,12 +1018,10 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 		}
 	}
 
-	/**
-	 * A retransmitted or reordered packet of an old key frame carries the
-	 * structure that key frame came with. Taking it would leave every following
-	 * packet of the stream parsed with outdated templates, this is, with wrong
-	 * layers and wrong decode target indications, until the next key frame.
-	 */
+	// A retransmitted or reordered packet of an old key frame carries the
+	// structure that key frame came with. Taking it would leave every following
+	// packet of the stream parsed with outdated templates, that is, with wrong
+	// layers and wrong decode target indications, until the next key frame.
 	SECTION("a template dependency structure older than the one in use is ignored")
 	{
 		// Key frame of an L1T2 stream, frame number 232.
@@ -861,9 +1042,53 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 			0x41, 0x01, 0x0C, 0x13,
 			0xFC, 0x0B, 0x3C
 		};
+		// clang-format on
 
-		// And frame number 252, in a packet that is not the first one of its frame.
-		const uint8_t newestKeyFrameNotStartOfFrame[] =
+		RTC::RTP::Codecs::DependencyDescriptor::Context dependencyDescriptorContext;
+
+		const auto parse = [&dependencyDescriptorContext](
+		                     const uint8_t* data,
+		                     size_t len) -> std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>
+		{
+			return std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
+			  RTC::RTP::Codecs::DependencyDescriptor::Parse(data, len, dependencyDescriptorContext));
+		};
+
+		REQUIRE(parse(oldKeyFrame, sizeof(oldKeyFrame)));
+
+		const auto* const oldStructure = dependencyDescriptorContext.templateDependencyStructure.get();
+
+		// A newer key frame hands its own structure over.
+		REQUIRE(parse(newKeyFrame, sizeof(newKeyFrame)));
+
+		const auto* const newStructure = dependencyDescriptorContext.templateDependencyStructure.get();
+
+		REQUIRE(newStructure != oldStructure);
+
+		// And the old key frame coming late does not, even though it is parsed
+		// fine and the packet is still forwarded.
+		REQUIRE(parse(oldKeyFrame, sizeof(oldKeyFrame)));
+		REQUIRE(dependencyDescriptorContext.templateDependencyStructure.get() == newStructure);
+	}
+
+	// A structure may only be given in the first packet of its frame. A
+	// descriptor that carries it anywhere else is not to be trusted, since its
+	// own layers would be told by a structure the stream does not take into use,
+	// so it is not parsed at all and the packet it came in is dropped.
+	SECTION("a template dependency structure that does not start its frame is rejected")
+	{
+		// Key frame of an L1T2 stream, frame number 232.
+		// clang-format off
+		const uint8_t keyFrame[] =
+		{
+			0x80, 0x00, 0xE8, 0x80,
+			0x01, 0x1E, 0xA8, 0x51,
+			0x41, 0x01, 0x0C, 0x13,
+			0xFC, 0x0B, 0x3C
+		};
+
+		// The same one, frame number 252, in a packet that does not start its frame.
+		const uint8_t keyFrameNotStartOfFrame[] =
 		{
 			0x00, 0x00, 0xFC, 0x80,
 			0x01, 0x1E, 0xA8, 0x51,
@@ -882,26 +1107,36 @@ SCENARIO("Dependency Descriptor", "[rtp][codecs][dependency-descriptor]")
 			  RTC::RTP::Codecs::DependencyDescriptor::Parse(data, len, dependencyDescriptorContext));
 		};
 
-		REQUIRE(parse(oldKeyFrame, sizeof(oldKeyFrame)));
+		REQUIRE(parse(keyFrame, sizeof(keyFrame)));
 
-		const auto* oldStructure = dependencyDescriptorContext.templateDependencyStructure.get();
+		const auto* const structure = dependencyDescriptorContext.templateDependencyStructure.get();
 
-		// A newer key frame hands its own structure over.
-		REQUIRE(parse(newKeyFrame, sizeof(newKeyFrame)));
+		REQUIRE(!parse(keyFrameNotStartOfFrame, sizeof(keyFrameNotStartOfFrame)));
 
-		const auto* newStructure = dependencyDescriptorContext.templateDependencyStructure.get();
+		// And the structure in use is left alone.
+		REQUIRE(dependencyDescriptorContext.templateDependencyStructure.get() == structure);
 
-		REQUIRE(newStructure != oldStructure);
+		// So the codecs refuse the packet it came in, which is told apart from a
+		// packet carrying no Dependency Descriptor at all. The ones that have a
+		// payload descriptor of their own refuse it just the same, since a Consumer
+		// given the extension would otherwise be sent a descriptor that nothing
+		// rewrote, with the frame numbers of the Producer.
+		RTC::RTP::Codecs::PictureIdUnwrapper pictureIdUnwrapper;
 
-		/*
-		 * And the old key frame coming late does not, even though it is parsed
-		 * fine and the packet is still forwarded.
-		 */
-		REQUIRE(parse(oldKeyFrame, sizeof(oldKeyFrame)));
-		REQUIRE(dependencyDescriptorContext.templateDependencyStructure.get() == newStructure);
+		const auto packet = createPacket(
+		  keyFrameNotStartOfFrame,
+		  sizeof(keyFrameNotStartOfFrame),
+		  /*reservedLen*/ sizeof(keyFrameNotStartOfFrame));
 
-		// Neither does a newer one that is not in the first packet of its frame.
-		REQUIRE(parse(newestKeyFrameNotStartOfFrame, sizeof(newestKeyFrameNotStartOfFrame)));
-		REQUIRE(dependencyDescriptorContext.templateDependencyStructure.get() == newStructure);
+		REQUIRE(!RTC::RTP::Codecs::AV1::ProcessRtpPacket(packet.get(), dependencyDescriptorContext));
+		REQUIRE(!RTC::RTP::Codecs::H264::ProcessRtpPacket(packet.get(), dependencyDescriptorContext));
+		REQUIRE(!RTC::RTP::Codecs::VP8::ProcessRtpPacket(
+		  packet.get(), dependencyDescriptorContext, pictureIdUnwrapper));
+		REQUIRE(!RTC::RTP::Codecs::VP9::ProcessRtpPacket(
+		  packet.get(), dependencyDescriptorContext, pictureIdUnwrapper));
+
+		// So the packet gets no payload descriptor of any kind.
+		REQUIRE(packet->GetDependencyDescriptorMaxLength() == 0);
+		REQUIRE(packet->IsKeyFrame() == false);
 	}
 }

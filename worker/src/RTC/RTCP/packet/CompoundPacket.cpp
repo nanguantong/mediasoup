@@ -66,11 +66,16 @@ namespace RTC
 
 				Packet* packet{ nullptr };
 
+#if MS_LOG_DEV_LEVEL == 3
+				const auto packetTypeStringView = Packet::PacketTypeToString(packetType);
+#endif
+
 				MS_DEBUG_DEV(
-				  "parsing RTCP packet [ptr:%zu, type:%" PRIu8 " (%s)]",
+				  "parsing RTCP packet [ptr:%zu, type:%" PRIu8 " (%.*s)]",
 				  ptr - buffer,
 				  static_cast<uint8_t>(packetType),
-				  Packet::PacketTypeToString(packetType).c_str());
+				  static_cast<int>(packetTypeStringView.size()),
+				  packetTypeStringView.data());
 
 				switch (packetType)
 				{
@@ -336,7 +341,8 @@ namespace RTC
 			try
 			{
 				// Let's append the packet at the end of existing packets.
-				// NOTE: It may throw if the given packet needs consolidation.
+				// NOTE: It may throw if the given packet needs consolidation or if its
+				// buffer shares memory with the position where it would be cloned.
 				clonedPacket =
 				  packet->Clone(const_cast<uint8_t*>(GetBuffer()) + previousLength, packet->GetLength());
 			}

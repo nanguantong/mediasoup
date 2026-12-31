@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "RTC/Consts.hpp"
 #include "RTC/RTCP/packet/AnyPayloadSpecificFeedbackPacket.hpp"
 #include "RTC/RTCP/packet/AnyReportPacket.hpp"
 #include "RTC/RTCP/packet/CompoundPacket.hpp"
@@ -7,13 +8,15 @@
 #include "RTC/RTCP/packet/SdesPacket.hpp"
 #include "RTC/RTCP/packet/SenderReportPacket.hpp"
 #include "RTC/RTP/Codecs/AV1.hpp"
+#include "RTC/RTP/Codecs/DependencyDescriptor.hpp"
+#include "RTC/RTP/Codecs/DependencyDescriptorPayloadDescriptor.hpp"
 #include "RTC/RTP/Codecs/PayloadDescriptorHandler.hpp"
 #include "RTC/RTP/Codecs/VP8.hpp"
-#include "RTC/RTP/ExtensionMapping.hpp"
 #include "RTC/RTP/Packet.hpp"
 #include "RTC/RTP/PacketUtils.hpp"
 #include "RTC/RTP/RtpStream.hpp"
 #include "RTC/RTP/RtpStreamSend.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "test/include/RTC/RTCP/rtcpCommon.hpp"
 #include "test/include/RTC/RTP/rtpCommon.hpp"
 #include "mocks/include/MockShared.hpp"
@@ -34,10 +37,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 {
 	rtpCommon::ResetBuffers();
 
-	constexpr std::string_view RetransmissionTimerLabel{ "rtp-stream-send-retransmissions" };
+	// Id the AV1 section below gives to the Dependency Descriptor extension. It's
+	// `static` because the local class `TestRtpStreamListener` uses it. A local
+	// class can only read a non-static local variable of the enclosing function
+	// as a plain value. Passing it by reference, for example to `REQUIRE()`,
+	// would not compile.
+	static constexpr uint8_t DependencyDescriptorId{ 12 };
 
-	// Id the AV1 section below gives to the Dependency Descriptor extension.
-	constexpr uint8_t DependencyDescriptorId{ 12 };
+	constexpr std::string_view RetransmissionTimerLabel{ "rtp-stream-send-retransmissions" };
 
 	// Length of the slice of `rtpCommon::FactoryBuffer` each RTP packet is built
 	// on, so that the packets alive at once in a section do not overlap.
@@ -55,6 +62,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		  RTC::RTP::RtpStreamSend* /*rtpStream*/, RTC::RTP::Packet* packet) override
 		{
 			this->retransmittedPackets.push_back(packet);
+			this->retransmittedSequenceNumbers.push_back(packet->GetSequenceNumber());
 
 			// The packet is restored once it has been retransmitted, so whatever it
 			// carries must be taken now rather than from the pointer above.
@@ -74,7 +82,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 	public:
 		std::vector<RTC::RTP::Packet*> retransmittedPackets;
-		// Dependency Descriptor each retransmitted packet carried when it was sent.
+		/**
+		 * Sequence number each retransmitted packet was sent with.
+		 */
+		std::vector<uint16_t> retransmittedSequenceNumbers;
+		/**
+		 * Dependency Descriptor each retransmitted packet carried when it was sent.
+		 */
 		std::vector<std::vector<uint8_t>> retransmittedDependencyDescriptors;
 	};
 
@@ -118,7 +132,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 			packet->SetSsrc(origSsrc);
 
-			// NOTE: Here we must replicate the behaviour of Consumer::sendRtpPacket()
+			// NOTE: Here we must replicate the behaviour of `Consumer::sendRtpPacket()`
 			// in which, if the packet has been stored, we hand a cloned packet (cloned
 			// just once and shared by all streams) over to the stream.
 			if (result.retransmissionBufferItem)
@@ -169,7 +183,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 			std::memcpy(value, extenValue, extenLen);
 
 			const std::vector<RTC::RTP::Packet::Extension> extensions{
-				{ RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR,
+				{ RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR,
 				 DependencyDescriptorId, static_cast<uint8_t>(extenLen + room),
 				 value }
 			};
@@ -183,11 +197,10 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		REQUIRE(dependencyDescriptor);
 
-		auto* const payloadDescriptor =
-		  new RTC::RTP::Codecs::DependencyDescriptorPayloadDescriptor(std::move(dependencyDescriptor));
 		packet->SetPayloadDescriptorHandler(
 		  std::make_unique<RTC::RTP::Codecs::DependencyDescriptorPayloadDescriptorHandler>(
-		    payloadDescriptor));
+		    std::make_unique<RTC::RTP::Codecs::DependencyDescriptorPayloadDescriptor>(
+		      std::move(dependencyDescriptor))));
 	};
 
 	// Instant reported by the mocked clock, which sections move to let timers
@@ -231,32 +244,35 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 	SECTION("receive NACK and get retransmitted packets")
 	{
-		// packet1 [seq:21006, timestamp:1533790901]
+		// `packet1` [seq:21006, timestamp:1533790901]
 		const auto packet1(createRtpPacket(0, 21006, 1533790901));
 
-		// packet2 [seq:21007, timestamp:1533790901]
+		// `packet2` [seq:21007, timestamp:1533790901]
 		const auto packet2(createRtpPacket(1, 21007, 1533790901));
 
 		packet2->SetMarker(true);
 
-		// packet3 [seq:21008, timestamp:1533793871]
+		// `packet3` [seq:21008, timestamp:1533793871]
 		const auto packet3(createRtpPacket(2, 21008, 1533793871));
 
-		// packet4 [seq:21009, timestamp:1533793871]
+		// `packet4` [seq:21009, timestamp:1533793871]
 		const auto packet4(createRtpPacket(3, 21009, 1533793871));
 
-		// packet5 [seq:21010, timestamp:1533796931]
+		// `packet5` [seq:21010, timestamp:1533796931]
 		const auto packet5(createRtpPacket(4, 21010, 1533796931));
 
 		packet5->SetMarker(true);
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -298,7 +314,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet5.get());
 
-		// Create a NACK item that request for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -342,28 +358,31 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 	SECTION("receive NACK and get zero retransmitted packets if useNack is not set")
 	{
-		// packet1 [seq:21006, timestamp:1533790901]
+		// `packet1` [seq:21006, timestamp:1533790901]
 		const auto packet1(createRtpPacket(0, 21006, 1533790901));
 
-		// packet2 [seq:21007, timestamp:1533790901]
+		// `packet2` [seq:21007, timestamp:1533790901]
 		const auto packet2(createRtpPacket(1, 21007, 1533790901));
 
-		// packet3 [seq:21008, timestamp:1533793871]
+		// `packet3` [seq:21008, timestamp:1533793871]
 		const auto packet3(createRtpPacket(2, 21008, 1533793871));
 
-		// packet4 [seq:21009, timestamp:1533793871]
+		// `packet4` [seq:21009, timestamp:1533793871]
 		const auto packet4(createRtpPacket(3, 21009, 1533793871));
 
-		// packet5 [seq:21010, timestamp:1533796931]
+		// `packet5` [seq:21010, timestamp:1533796931]
 		const auto packet5(createRtpPacket(4, 21010, 1533796931));
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = false };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = false };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -405,7 +424,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet5.get());
 
-		// Create a NACK item that request for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -421,34 +440,35 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// No retransmission timer is created without NACK.
 		REQUIRE(shared.GetTimer(RetransmissionTimerLabel) == nullptr);
-
-		testRtpStreamListener.retransmittedPackets.clear();
 	}
 
 	SECTION("receive NACK and get zero retransmitted packets for audio")
 	{
-		// packet1 [seq:21006, timestamp:1533790901]
+		// `packet1` [seq:21006, timestamp:1533790901]
 		const auto packet1(createRtpPacket(0, 21006, 1533790901));
 
-		// packet2 [seq:21007, timestamp:1533790901]
+		// `packet2` [seq:21007, timestamp:1533790901]
 		const auto packet2(createRtpPacket(1, 21007, 1533790901));
 
-		// packet3 [seq:21008, timestamp:1533793871]
+		// `packet3` [seq:21008, timestamp:1533793871]
 		const auto packet3(createRtpPacket(2, 21008, 1533793871));
 
-		// packet4 [seq:21009, timestamp:1533793871]
+		// `packet4` [seq:21009, timestamp:1533793871]
 		const auto packet4(createRtpPacket(3, 21009, 1533793871));
 
-		// packet5 [seq:21010, timestamp:1533796931]
+		// `packet5` [seq:21010, timestamp:1533796931]
 		const auto packet5(createRtpPacket(4, 21010, 1533796931));
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::AUDIO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::OPUS),
+		                                          .clockRate = 90000,
+		                                          .useNack   = false };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = false };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::AUDIO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -490,7 +510,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet5.get());
 
-		// Create a NACK item that request for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -503,34 +523,36 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		stream->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener.retransmittedPackets.empty());
-
-		testRtpStreamListener.retransmittedPackets.clear();
 	}
 
 	SECTION("receive NACK in different RtpStreamSend instances and get retransmitted packets")
 	{
-		// packet1 [seq:21006, timestamp:1533790901]
+		// `packet1` [seq:21006, timestamp:1533790901]
 		const auto packet1(createRtpPacket(0, 21006, 1533790901));
 
-		// packet2 [seq:21007, timestamp:1533790901]
+		// `packet2` [seq:21007, timestamp:1533790901]
 		const auto packet2(createRtpPacket(1, 21007, 1533790901));
 
 		// Create two RtpStreamSend instances.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
+		const RTC::RTP::RtpStream::Params params2{ .ssrc     = 2222,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener1;
 		TestRtpStreamListener testRtpStreamListener2;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream1 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener1), std::addressof(shared), params1, mid);
-
-		RTC::RTP::RtpStream::Params params2{ .ssrc = 2222, .clockRate = 90000, .useNack = true };
-
-		params2.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
-
 		const auto stream2 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener2), std::addressof(shared2), params2, mid);
 
@@ -548,7 +570,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet2.get());
 
-		// Create a NACK item that request for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -558,7 +580,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(nackPacket->GetItems().at(0).packetId == 21006);
 		REQUIRE(nackPacket->GetItems().at(0).lostPacketBitmask == 0b0000000000000001);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream1`.
 		stream1->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener1.retransmittedPackets.size() == 2);
@@ -574,14 +596,16 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		checkRtxPacket(rtxPacket1, packet1.get());
 		checkRtxPacket(rtxPacket2, packet2.get());
 
-		// Process the NACK packet on stream2.
+		// Process the NACK packet on `stream2`.
 		stream2->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener2.retransmittedPackets.size() == 2);
 		REQUIRE(expireRetransmissionTimer(shared2) == false);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		rtxPacket1 = testRtpStreamListener2.retransmittedPackets[0];
 		rtxPacket2 = testRtpStreamListener2.retransmittedPackets[1];
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 		testRtpStreamListener2.retransmittedPackets.clear();
 
@@ -610,37 +634,41 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		};
 		// clang-format on
 
-		// packet1 [seq:1, timestamp:1]
+		// `packet1` [seq:1, timestamp:1]
 		const auto packet1(createRtpPacket(0, 1, 1));
 
 		packet1->SetPayload(payload1, sizeof(payload1));
 
-		// packet2 [seq:2, timestamp:1]
+		// `packet2` [seq:2, timestamp:1]
 		const auto packet2(createRtpPacket(1, 2, 1));
 
 		packet2->SetPayload(payload2, sizeof(payload2));
 
-		// packet3 [seq:3, timestamp:1]
+		// `packet3` [seq:3, timestamp:1]
 		const auto packet3(createRtpPacket(2, 3, 1));
 
 		packet3->SetPayload(payload3, sizeof(payload3));
 
 		// Create two RtpStreamSend instances.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
+		const RTC::RTP::RtpStream::Params params2{ .ssrc     = 2222,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener1;
 		TestRtpStreamListener testRtpStreamListener2;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream1 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener1), std::addressof(shared), params1, mid);
-
-		RTC::RTP::RtpStream::Params params2{ .ssrc = 2222, .clockRate = 90000, .useNack = true };
-
-		params2.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
-
 		const auto stream2 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener2), std::addressof(shared2), params2, mid);
 
@@ -658,61 +686,70 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		context2.SetTargetTemporalLayer(0);
 
 		// Parse the first packet.
-		auto* const payloadDescriptor1 =
-		  RTC::RTP::Codecs::VP8::Parse(packet1->GetPayload(), packet1->GetPayloadLength());
+		std::unique_ptr<RTC::RTP::Codecs::VP8::PayloadDescriptor> payloadDescriptor1{
+			RTC::RTP::Codecs::VP8::Parse(packet1->GetPayload(), packet1->GetPayloadLength())
+		};
 
+		REQUIRE(payloadDescriptor1);
 		REQUIRE(payloadDescriptor1->pictureId == 1);
 
 		auto ownedPayloadDescriptorHandler1 =
-		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(payloadDescriptor1);
+		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(std::move(payloadDescriptor1));
+
 		auto* const payloadDescriptorHandler1 = ownedPayloadDescriptorHandler1.get();
 
 		packet1->SetPayloadDescriptorHandler(std::move(ownedPayloadDescriptorHandler1));
 
 		bool marker = false;
 
-		// Process the first packet with context1.
+		// Process the first packet with `context1`.
 		auto forwarded =
 		  payloadDescriptorHandler1->Process(std::addressof(context1), packet1.get(), marker);
 
 		REQUIRE(forwarded);
 
 		// Parse the second packet.
-		auto* const payloadDescriptor2 =
-		  RTC::RTP::Codecs::VP8::Parse(packet2->GetPayload(), packet2->GetPayloadLength());
+		std::unique_ptr<RTC::RTP::Codecs::VP8::PayloadDescriptor> payloadDescriptor2{
+			RTC::RTP::Codecs::VP8::Parse(packet2->GetPayload(), packet2->GetPayloadLength())
+		};
 
+		REQUIRE(payloadDescriptor2);
 		REQUIRE(payloadDescriptor2->pictureId == 2);
 
 		auto ownedPayloadDescriptorHandler2 =
-		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(payloadDescriptor2);
+		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(std::move(payloadDescriptor2));
+
 		auto* const payloadDescriptorHandler2 = ownedPayloadDescriptorHandler2.get();
 
 		packet2->SetPayloadDescriptorHandler(std::move(ownedPayloadDescriptorHandler2));
 
-		// Process the second packet with context1.
+		// Process the second packet with `context1`.
 		forwarded = payloadDescriptorHandler2->Process(std::addressof(context1), packet2.get(), marker);
 
 		REQUIRE(forwarded);
 
-		// Process the second packet for context2.
+		// Process the second packet for `context2`.
 		forwarded = payloadDescriptorHandler2->Process(std::addressof(context2), packet2.get(), marker);
 
 		// It must not be forwarded because the target temporal layer is 0.
 		REQUIRE(!forwarded);
 
 		// Parse the third packet.
-		auto* const payloadDescriptor3 =
-		  RTC::RTP::Codecs::VP8::Parse(packet3->GetPayload(), packet3->GetPayloadLength());
+		std::unique_ptr<RTC::RTP::Codecs::VP8::PayloadDescriptor> payloadDescriptor3{
+			RTC::RTP::Codecs::VP8::Parse(packet3->GetPayload(), packet3->GetPayloadLength())
+		};
 
+		REQUIRE(payloadDescriptor3);
 		REQUIRE(payloadDescriptor3->pictureId == 3);
 
 		auto ownedPayloadDescriptorHandler3 =
-		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(payloadDescriptor3);
+		  std::make_unique<RTC::RTP::Codecs::VP8::PayloadDescriptorHandler>(std::move(payloadDescriptor3));
+
 		auto* const payloadDescriptorHandler3 = ownedPayloadDescriptorHandler3.get();
 
 		packet3->SetPayloadDescriptorHandler(std::move(ownedPayloadDescriptorHandler3));
 
-		// Process the third packet for context1.
+		// Process the third packet for `context1`.
 		forwarded = payloadDescriptorHandler3->Process(std::addressof(context1), packet3.get(), marker);
 
 		REQUIRE(forwarded);
@@ -724,7 +761,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet3.get());
 
-		// Update current/target temporal layers for context2.
+		// Update current/target temporal layers for `context2`.
 		context2.SetCurrentTemporalLayer(3);
 		context2.SetTargetTemporalLayer(3);
 
@@ -749,7 +786,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(nackPacket->GetItems().at(0).packetId == 3);
 		REQUIRE(nackPacket->GetItems().at(0).lostPacketBitmask == 0b0000000000000000);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream1`.
 		stream1->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener1.retransmittedPackets.size() == 1);
@@ -764,11 +801,12 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(payloadDescriptor4);
 		REQUIRE(payloadDescriptor4->pictureId == 3);
 
-		// Process the NACK packet on stream2.
+		// Process the NACK packet on `stream2`.
 		stream2->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener2.retransmittedPackets.size() == 1);
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		packet = testRtpStreamListener2.retransmittedPackets[0];
 
 		// Parse payload and check pictureId.
@@ -781,55 +819,53 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 	SECTION("retransmitted packets are correctly encoded [AV1]")
 	{
-		/*
-		 * <DependencyDescriptor>
-		 *	 startOfFrame: true
-		 *	 endOfFrame: false
-		 *	 frameDependencyTemplateId: 0
-		 *	 frameNumber: 1
-		 *	 templateId: 0
-		 *	 spatialLayer: 0
-		 *	 temporalLayer: 0
-		 *	 <TemplateDependencyStructure>
-		 *	 spatialLayers: 0
-		 *	 temporalLayers: 1
-		 *	 templateIdOffset: 0
-		 *	 decodeTargetCount: 2
-		 *	 <TemplateLayers>
-		 *    <FrameDependencyTemplate>
-		 *      spatialLayerId: 0
-		 *      temporalLayerId: 0
-		 *      <DecodeTargetIndications> SS </DecodeTargetIndications>
-		 *      <FrameDiffs>  </FrameDiffs>
-		 *      <FrameDiffChains> 0 </FrameDiffChains>
-		 *    <FrameDependencyTemplate>
-		 *    <FrameDependencyTemplate>
-		 *      spatialLayerId: 0
-		 *      temporalLayerId: 0
-		 *      <DecodeTargetIndications> SS </DecodeTargetIndications>
-		 *      <FrameDiffs> 2 </FrameDiffs>
-		 *      <FrameDiffChains> 2 </FrameDiffChains>
-		 *    </FrameDependencyTemplate>
-		 *    <FrameDependencyTemplate>
-		 *      spatialLayerId: 0
-		 *      temporalLayerId: 1
-		 *      <DecodeTargetIndications> -D </DecodeTargetIndications>
-		 *      <FrameDiffs> 1 </FrameDiffs>
-		 *      <FrameDiffChains> 1 </FrameDiffChains>
-		 *    </FrameDependencyTemplate>
-		 *    <FrameDependencyTemplate>
-		 *      spatialLayerId: 0
-		 *      temporalLayerId: 1
-		 *      <DecodeTargetIndications> -D </DecodeTargetIndications>
-		 *      <FrameDiffs> 1 </FrameDiffs>
-		 *      <FrameDiffChains> 1 </FrameDiffChains>
-		 *    </FrameDependencyTemplate>
-		 *	 </TemplateLayers>
-		 *	 </TemplateDependencyStructure>
-		 *	</DependencyDescriptor>
-		 */
+		// <DependencyDescriptor>
+		//   startOfFrame: true
+		//   endOfFrame: false
+		//   frameDependencyTemplateId: 0
+		//   frameNumber: 1
+		//   templateId: 0
+		//   spatialLayer: 0
+		//   temporalLayer: 0
+		//   <TemplateDependencyStructure>
+		//   spatialLayers: 0
+		//   temporalLayers: 1
+		//   templateIdOffset: 0
+		//   decodeTargetCount: 2
+		//   <TemplateLayers>
+		//     <FrameDependencyTemplate>
+		//       spatialLayerId: 0
+		//       temporalLayerId: 0
+		//       <DecodeTargetIndications> SS </DecodeTargetIndications>
+		//       <FrameDiffs>  </FrameDiffs>
+		//       <FrameDiffChains> 0 </FrameDiffChains>
+		//     <FrameDependencyTemplate>
+		//     <FrameDependencyTemplate>
+		//       spatialLayerId: 0
+		//       temporalLayerId: 0
+		//       <DecodeTargetIndications> SS </DecodeTargetIndications>
+		//       <FrameDiffs> 2 </FrameDiffs>
+		//       <FrameDiffChains> 2 </FrameDiffChains>
+		//     </FrameDependencyTemplate>
+		//     <FrameDependencyTemplate>
+		//       spatialLayerId: 0
+		//       temporalLayerId: 1
+		//       <DecodeTargetIndications> -D </DecodeTargetIndications>
+		//       <FrameDiffs> 1 </FrameDiffs>
+		//       <FrameDiffChains> 1 </FrameDiffChains>
+		//     </FrameDependencyTemplate>
+		//     <FrameDependencyTemplate>
+		//       spatialLayerId: 0
+		//       temporalLayerId: 1
+		//       <DecodeTargetIndications> -D </DecodeTargetIndications>
+		//       <FrameDiffs> 1 </FrameDiffs>
+		//       <FrameDiffChains> 1 </FrameDiffChains>
+		//     </FrameDependencyTemplate>
+		//   </TemplateLayers>
+		//   </TemplateDependencyStructure>
+		// </DependencyDescriptor>
 		// clang-format off
-		uint8_t dependencyDescriptorValue1[] =
+		const uint8_t dependencyDescriptorValue1[] =
 		{
 			0x80, 0x00, 0x01, 0x80,
 			0x01, 0x1E, 0xA8, 0x51,
@@ -837,50 +873,46 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 			0xFC, 0x0B, 0x3C
 		};
 
-		/*
-		 * <DependencyDescriptor>
-		 * 	 startOfFrame: true
-		 * 	 endOfFrame: true
-		 * 	 frameDependencyTemplateId: 2
-		 * 	 frameNumber: 2
-		 * 	 templateId: 2
-		 * 	 temporalLayer: 1
-		 * 	 spatialLayer: 0
-		 * 	</DependencyDescriptor>
-		 */
-		uint8_t dependencyDescriptorValue2[] =
+		// <DependencyDescriptor>
+		//   startOfFrame: true
+		//   endOfFrame: true
+		//   frameDependencyTemplateId: 2
+		//   frameNumber: 2
+		//   templateId: 2
+		//   temporalLayer: 1
+		//   spatialLayer: 0
+		// </DependencyDescriptor>
+		const uint8_t dependencyDescriptorValue2[] =
 		{
 			0xC2, 0x00, 0x02
 		};
 
-		/*
-		 * <DependencyDescriptor>
-		 * 	 startOfFrame: false
-		 * 	 endOfFrame: true
-		 * 	 frameDependencyTemplateId: 0
-		 * 	 frameNumber: 3
-		 * 	 templateId: 0
-		 * 	 spatialLayer: 0
-		 * 	 temporalLayer: 0
-		 * 	</DependencyDescriptor>
-		 */
-		uint8_t dependencyDescriptorValue3[] =
+		// <DependencyDescriptor>
+		//   startOfFrame: false
+		//   endOfFrame: true
+		//   frameDependencyTemplateId: 0
+		//   frameNumber: 3
+		//   templateId: 0
+		//   spatialLayer: 0
+		//   temporalLayer: 0
+		// </DependencyDescriptor>
+		const uint8_t dependencyDescriptorValue3[] =
 		{
 			0x40, 0x00, 0x03
 		};
 		// clang-format on
 
-		RTC::RTP::ExtensionMapping extensionMapping{};
+		RTC::RTP::Types::ExtensionMapping extensionMapping{};
 
 		extensionMapping.dependencyDescriptor = DependencyDescriptorId;
 
 		// Write the given Dependency Descriptor into the packet as its only
 		// extension.
 		const auto setDependencyDescriptor =
-		  [&extensionMapping](RTC::RTP::Packet* packet, uint8_t* value, size_t len) -> void
+		  [&extensionMapping](RTC::RTP::Packet* packet, const uint8_t* value, size_t len) -> void
 		{
 			const std::vector<RTC::RTP::Packet::Extension> extensions{
-				{ RTC::RtpHeaderExtensionUri::Type::DEPENDENCY_DESCRIPTOR,
+				{ RTC::RTP::Types::RtpHeaderExtensionUriType::DEPENDENCY_DESCRIPTOR,
 				 DependencyDescriptorId, static_cast<uint8_t>(len),
 				 value }
 			};
@@ -890,42 +922,48 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 			packet->SetExtensionMapping(extensionMapping);
 		};
 
-		// packet1 [seq:1, timestamp:1]
+		// `packet1` [seq:1, timestamp:1]
 		const auto packet1(createRtpPacket(0, 1, 1));
 
 		setDependencyDescriptor(
 		  packet1.get(), dependencyDescriptorValue1, sizeof(dependencyDescriptorValue1));
 
-		// packet2 [seq:2, timestamp:1]
+		// `packet2` [seq:2, timestamp:1]
 		const auto packet2(createRtpPacket(1, 2, 1));
 
 		packet2->SetMarker(true);
+
 		setDependencyDescriptor(
 		  packet2.get(), dependencyDescriptorValue2, sizeof(dependencyDescriptorValue2));
 
-		// packet3 [seq:3, timestamp:1]
+		// `packet3` [seq:3, timestamp:1]
 		const auto packet3(createRtpPacket(2, 3, 1));
 
 		packet3->SetMarker(true);
+
 		setDependencyDescriptor(
 		  packet3.get(), dependencyDescriptorValue3, sizeof(dependencyDescriptorValue3));
 
 		// Create two RtpStreamSend instances.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
+		const RTC::RTP::RtpStream::Params params2{ .ssrc     = 2222,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener1;
 		TestRtpStreamListener testRtpStreamListener2;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream1 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener1), std::addressof(shared), params1, mid);
-
-		RTC::RTP::RtpStream::Params params2{ .ssrc = 2222, .clockRate = 90000, .useNack = true };
-
-		params2.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
-
 		const auto stream2 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener2), std::addressof(shared2), params2, mid);
 
@@ -958,16 +996,16 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		bool marker    = false;
 		bool forwarded = false;
 
-		// Process the second packet for context1.
+		// Process the second packet for `context1`.
 		forwarded = packet2->ProcessPayload(std::addressof(context1), marker);
 
 		REQUIRE(!forwarded);
 
-		// Process the second packet with context2.
+		// Process the second packet with `context2`.
 		//
-		// NOTE: Not forwarded even though context2 targets temporal layer 1, since
+		// NOTE: Not forwarded even though `context2` targets temporal layer 1, since
 		// this frame is not a switch point for it (its decode target indications are
-		// "-D"). The upgrade happens in packet3 below, whose indications are "SS".
+		// "-D"). The upgrade happens in `packet3` below, whose indications are "SS".
 		forwarded = packet2->ProcessPayload(std::addressof(context2), marker);
 
 		REQUIRE(!forwarded);
@@ -977,7 +1015,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// Parse the third packet.
 		parseAV1RtpPacket(packet3.get(), dependencyDescriptorContext);
 
-		// Process the third packet with context1 and verify current spatial layers.
+		// Process the third packet with `context1` and verify current spatial layers.
 		forwarded = packet3->ProcessPayload(std::addressof(context1), marker);
 
 		REQUIRE(forwarded);
@@ -986,7 +1024,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		packet3->SetSsrc(params1.ssrc);
 
-		// Whenever packet3 is Nacked on stream1, it must always be set a
+		// Whenever `packet3` is Nacked on `stream1`, it must always be set a
 		// 00000001 (S0_T1) active decode target bitmask.
 		const auto result = stream1->ReceivePacket(packet3.get());
 
@@ -1001,15 +1039,15 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// As the Consumer does, hand the item how the packet was rewritten.
 		result.retransmissionBufferItem->encoder = std::move(context1.encoder);
 
-		// Process the third packet with context2 and verify current spatial layers.
+		// Process the third packet with `context2` and verify current spatial layers.
 		forwarded = packet3->ProcessPayload(std::addressof(context2), marker);
 
 		REQUIRE(forwarded);
 		REQUIRE(context2.GetCurrentSpatialLayer() == 0);
 		REQUIRE(context2.GetCurrentTemporalLayer() == 1);
 
-		// The Dependency Descriptor rewritten for context2 must land in packet3
-		// itself, even though the clone handed over to stream1 above shares its
+		// The Dependency Descriptor rewritten for `context2` must land in `packet3`
+		// itself, even though the clone handed over to `stream1` above shares its
 		// payload descriptor handler.
 		std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor> dependencyDescriptor2;
 
@@ -1018,7 +1056,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(dependencyDescriptor2);
 		REQUIRE(dependencyDescriptor2->activeDecodeTargetsBitmask == 0b0000000000000011);
 
-		// And the clone must keep the one that was written for context1.
+		// And the clone must keep the one that was written for `context1`.
 		std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor> dependencyDescriptor3;
 
 		sharedPacket->ReadDependencyDescriptor(dependencyDescriptor3, dependencyDescriptorContext);
@@ -1026,10 +1064,10 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(dependencyDescriptor3);
 		REQUIRE(dependencyDescriptor3->activeDecodeTargetsBitmask == 0b0000000000000001);
 
-		// The Consumer of stream2 is then synced, as it is when its transport
+		// The Consumer of `stream2` is then synced, as it is when its transport
 		// reconnects or it is given another stream, which makes the frames it is
 		// given follow the ones it already got rather than repeat them. Its
-		// retransmissions must carry that numbering and not the one of stream1,
+		// retransmissions must carry that numbering and not the one of `stream1`,
 		// even though both share this packet and its payload descriptor handler.
 		context2.SyncRequired();
 
@@ -1039,7 +1077,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		packet3->SetSsrc(params2.ssrc);
 
-		// Whenever packet3 is Nacked on stream2, it must always be set a
+		// Whenever `packet3` is Nacked on `stream2`, it must always be set a
 		// 00000011 (S0_T1) active decode target bitmask.
 		const auto result2 = stream2->ReceivePacket(packet3.get());
 
@@ -1059,13 +1097,15 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(nackPacket->GetItems().at(0).packetId == 3);
 		REQUIRE(nackPacket->GetItems().at(0).lostPacketBitmask == 0b0000000000000000);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream1`.
 		stream1->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener1.retransmittedPackets.size() == 1);
+		REQUIRE(testRtpStreamListener1.retransmittedDependencyDescriptors.size() == 1);
 
 		// Parse the DD it was retransmitted with and check the bitmask.
-		auto sent = testRtpStreamListener1.retransmittedDependencyDescriptors[0];
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+		std::vector<uint8_t> sent = testRtpStreamListener1.retransmittedDependencyDescriptors[0];
 
 		const auto dependencyDescriptor4 = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
 		  RTC::RTP::Codecs::DependencyDescriptor::Parse(
@@ -1074,12 +1114,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(dependencyDescriptor4);
 		REQUIRE(dependencyDescriptor4->activeDecodeTargetsBitmask == 0b0000000000000001);
 
-		// Process the NACK packet on stream2.
+		// Process the NACK packet on `stream2`.
 		stream2->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener2.retransmittedPackets.size() == 1);
+		REQUIRE(testRtpStreamListener2.retransmittedDependencyDescriptors.size() == 1);
 
 		// Parse the DD it was retransmitted with and check the bitmask.
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		sent = testRtpStreamListener2.retransmittedDependencyDescriptors[0];
 
 		const auto dependencyDescriptor5 = std::unique_ptr<RTC::RTP::Codecs::DependencyDescriptor>(
@@ -1114,11 +1156,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = clockRate,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = clockRate, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params1, mid);
@@ -1135,7 +1180,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet2.get());
 
-		// Create a NACK item that request for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1145,7 +1190,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(nackPacket->GetItems().at(0).packetId == 21006);
 		REQUIRE(nackPacket->GetItems().at(0).lostPacketBitmask == 0b0000000000000001);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream`.
 		stream->ReceiveRtcpNackPacket(nackPacket.get());
 
 		REQUIRE(testRtpStreamListener.retransmittedPackets.size() == 2);
@@ -1169,7 +1214,8 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		const uint32_t diffTs =
 		  RTC::RTP::RtpStreamSend::MaxRetransmissionDelayForVideoMs * clockRate / 1000;
 
-		// Make second packet arrive more than MaxRetransmissionDelayForVideoMs later.
+		// Make second packet arrive more than
+		// `RtpStreamSend::MaxRetransmissionDelayForVideoMs` later.
 		const uint32_t secondTs = firstTs + diffTs + 100;
 
 		// Send a third packet so it will clean old packets from the buffer.
@@ -1181,11 +1227,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = clockRate,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = clockRate, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params1, mid);
@@ -1207,7 +1256,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet3.get());
 
-		// Create a NACK item that requests for all packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1217,7 +1266,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(nackPacket->GetItems().at(0).packetId == 21006);
 		REQUIRE(nackPacket->GetItems().at(0).lostPacketBitmask == 0b0000000000000001);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream`.
 		stream->ReceiveRtcpNackPacket(nackPacket.get());
 
 		// The first requested packet is not stored anymore, which doesn't prevent
@@ -1236,25 +1285,29 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 	SECTION("packets get removed from the retransmission buffer if seq number of the stream is reset")
 	{
 		// This scenario reproduces the "too bad sequence number" and "bad sequence
-		// number" scenarios in RtpStream::UpdateSeq().
+		// number" scenarios in `RtpStream::UpdateSeq()`.
 		const auto packet1(createRtpPacket(0, 50001, 1000001));
 		const auto packet2(createRtpPacket(1, 50002, 1000002));
 
-		// Third packet has bad sequence number (its seq is more than MaxDropout=3000
-		// older than current max seq) and will be dropped.
+		// Third packet has bad sequence number (its seq is more than
+		// `RtpStream::MaxDropout` = 3000 older than current max seq) and will be
+		// dropped.
 		const auto packet3(createRtpPacket(2, 40003, 1000003));
 
-		// Fourth packet has seq=badSeq+1 so will be accepted and will trigger a
+		// Fourth packet has seq = `badSeq` + 1 so will be accepted and will trigger a
 		// stream reset.
 		const auto packet4(createRtpPacket(3, 40004, 1000004));
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params1{ .ssrc     = 1111,
+		                                           .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                           RTC::RTP::Types::MediaKind::VIDEO,
+			                                           RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                           .clockRate = 90000,
+		                                           .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params1{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params1.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params1, mid);
@@ -1280,14 +1333,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet4.get());
 
-		// Create a NACK item that requests for packets 1 and 2.
+		// Create a NACK item that requests packets 1 and 2.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket2(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
 		nackPacket2->SetMediaSsrc(params1.ssrc);
 		nackPacket2->AddItem(50001, 0b0000000000000001);
 
-		// Process the NACK packet on stream1.
+		// Process the NACK packet on `stream`.
 		stream->ReceiveRtcpNackPacket(nackPacket2.get());
 
 		REQUIRE(testRtpStreamListener.retransmittedPackets.empty());
@@ -1300,11 +1353,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1325,10 +1381,11 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		  packet2.get());
 
 		// Move the clock so the first packet has been stored for longer than
-		// MaxRetransmissionDelayForVideoMs and the second one exactly for that.
+		// `RtpStreamSend::MaxRetransmissionDelayForVideoMs` and the second one
+		// exactly for that.
 		nowUs += RTC::RTP::RtpStreamSend::MaxRetransmissionDelayForVideoMs * 1000;
 
-		// Create a NACK item that requests for both packets.
+		// Create a NACK item that requests both packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1341,6 +1398,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(testRtpStreamListener.retransmittedPackets.size() == 1);
 		REQUIRE(expireRetransmissionTimer(shared) == false);
 
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[0], packet2.get());
 	}
 
@@ -1355,11 +1413,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1380,7 +1441,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet4.get());
 
-		// Create a NACK item that requests for seqs 21006 to 21009.
+		// Create a NACK item that requests seqs 21006 to 21009.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1398,9 +1459,11 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		REQUIRE(expireRetransmissionTimer(shared) == false);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[0], packet1.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[1], packet3.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[2], packet4.get());
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 	}
 
 	SECTION("packet requested again while pending is not queued twice")
@@ -1412,11 +1475,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1442,7 +1508,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet4.get());
 
-		// Create a NACK item that requests for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket1(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, 1000));
 
@@ -1455,7 +1521,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// remain pending.
 		REQUIRE(testRtpStreamListener.retransmittedPackets.size() == 2);
 
-		// Create a NACK item that requests for the third packet, still pending.
+		// Create a NACK item that requests the third packet, still pending.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket2(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer + 1000, 1000));
 
@@ -1475,10 +1541,12 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(expireRetransmissionTimer(shared) == false);
 		REQUIRE(testRtpStreamListener.retransmittedPackets.size() == 4);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[0], packet1.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[1], packet2.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[2], packet3.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[3], packet4.get());
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 	}
 
 	SECTION("pausing the stream discards pending retransmissions")
@@ -1489,11 +1557,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1514,7 +1585,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet3.get());
 
-		// Create a NACK item that requests for all the packets.
+		// Create a NACK item that requests all the packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1539,21 +1610,25 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		const auto packet2(createRtpPacket(1, 50002, 1000002));
 		const auto packet3(createRtpPacket(2, 50003, 1000003));
 
-		// Fourth packet has bad sequence number (its seq is more than MaxDropout=3000
-		// older than current max seq) and will be dropped.
+		// Fourth packet has bad sequence number (its seq is more than
+		// `RtpStream::MaxDropout` = 3000 older than current max seq) and will be
+		// dropped.
 		const auto packet4(createRtpPacket(3, 40004, 1000004));
 
-		// Fifth packet has seq=badSeq+1 so will be accepted and will trigger a
+		// Fifth packet has seq = `badSeq` + 1 so will be accepted and will trigger a
 		// stream reset.
 		const auto packet5(createRtpPacket(4, 40005, 1000005));
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1574,7 +1649,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet3.get());
 
-		// Create a NACK item that requests for the first three packets.
+		// Create a NACK item that requests the first three packets.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1613,11 +1688,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1648,8 +1726,8 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet5.get());
 
-		// Create a NACK with a first item that requests for packets 3, 4 and 5 and
-		// a second one that requests for packets 1 and 4.
+		// Create a NACK with a first item that requests packets 3, 4 and 5 and a
+		// second one that requests packets 1 and 4.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1667,10 +1745,12 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// Packet 4 was requested twice but queued once, so nothing is left.
 		REQUIRE(expireRetransmissionTimer(shared) == false);
 
+		// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[0], packet3.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[1], packet4.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[2], packet5.get());
 		checkRtxPacket(testRtpStreamListener.retransmittedPackets[3], packet1.get());
+		// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 	}
 
 	SECTION("packet retransmitted in the last RTT is not retransmitted again")
@@ -1682,11 +1762,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1697,7 +1780,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
     },
 		  packet1.get());
 
-		// Create a NACK item that requests for the packet.
+		// Create a NACK item that requests the packet.
 		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
 		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
 
@@ -1731,13 +1814,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = packet->GetSsrc(),
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc      = packet->GetSsrc(),
-		                                    .clockRate = 90000,
-		                                    .useNack   = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1760,13 +1844,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		// Create a RtpStreamSend instance.
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = packet->GetSsrc(),
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc      = packet->GetSsrc(),
-		                                    .clockRate = 90000,
-		                                    .useNack   = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const auto stream = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1783,9 +1868,10 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 			REQUIRE(result.retransmissionBufferItem);
 		}
 
-		// The timestamp goes back much further than MaxRetransmissionDelayForVideoMs
-		// and then keeps growing while the seq wraps around until it gets back to
-		// the seq of the first packet.
+		// The timestamp goes back much further than
+		// `RtpStreamSend::MaxRetransmissionDelayForVideoMs` and then keeps growing
+		// while the seq wraps around until it gets back to the seq of the first
+		// packet.
 		uint32_t timestamp{ 100000000 };
 
 		for (uint16_t seq{ 1010 }; seq != 1000; ++seq)
@@ -1813,11 +1899,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		constexpr uint32_t PacketTs{ 1533790901 };
 
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		// Without capture instant, the instant at which the packet was seen is used.
 		{
@@ -1911,11 +1999,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		constexpr uint32_t PacketTs{ 1533790901 };
 
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1959,11 +2049,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		constexpr uint32_t PacketTs{ 1533790901 };
 
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -1996,11 +2088,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		constexpr uint32_t PacketTs{ 1533790901 };
 
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2048,14 +2142,120 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(report->GetOctetCount() == 10 + 20);
 	}
 
-	SECTION("RTT is computed from Receiver Reports")
+	SECTION(
+	  "Sender Report counts the retransmissions sent in the media stream but not the ones sent in the RTX stream")
 	{
+		constexpr size_t PayloadLength{ 10 };
+
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
 
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
+		// Forward a run of packets, each one with the same payload length.
+		const auto sendPackets =
+		  [&](RTC::RTP::RtpStreamSend& stream, uint16_t firstSeq, uint16_t lastSeq) -> void
+		{
+			for (uint16_t seq{ firstSeq }; seq <= lastSeq; ++seq)
+			{
+				const auto packet(createRtpPacket(0, seq, 1000));
+
+				packet->SetPayload(rtpCommon::DataBuffer, PayloadLength);
+
+				sendRtpPacket(
+				  {
+				    { std::addressof(stream), params.ssrc }
+        },
+				  packet.get());
+			}
+		};
+
+		// Ask for the retransmission of the first two packets, which go right away
+		// since they fit in a single iteration.
+		const auto retransmitFirstTwoPackets = [&](RTC::RTP::RtpStreamSend& stream) -> void
+		{
+			const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
+			  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
+
+			nackPacket->SetMediaSsrc(params.ssrc);
+			nackPacket->AddItem(1, 0b0000000000000001);
+
+			stream.ReceiveRtcpNackPacket(nackPacket.get());
+
+			REQUIRE(expireRetransmissionTimer(shared2) == false);
+			REQUIRE(testRtpStreamListener.retransmittedPackets.size() == 2);
+
+			testRtpStreamListener.retransmittedPackets.clear();
+		};
+
+		// Without RTX.
+		{
+			RTC::RTP::RtpStreamSend stream(
+			  std::addressof(testRtpStreamListener), std::addressof(shared2), params, mid);
+
+			sendPackets(stream, 1, 4);
+			retransmitFirstTwoPackets(stream);
+
+			const std::unique_ptr<RTC::RTCP::CompoundPacket> compoundPacket(
+			  RTC::RTCP::CompoundPacket::Factory(
+			    rtcpCommon::FactoryBuffer + 1000, sizeof(rtcpCommon::FactoryBuffer) - 1000));
+
+			REQUIRE(stream.AddRtcpSenderReportPacket(compoundPacket.get(), nowUs));
+
+			const auto* const report =
+			  compoundPacket->GetFirstPacketOfType<RTC::RTCP::SenderReportPacket>();
+
+			// The two retransmissions travel in the media stream, so they count.
+			REQUIRE(report);
+			REQUIRE(report->GetPacketCount() == 4 + 2);
+			REQUIRE(report->GetOctetCount() == (4 + 2) * PayloadLength);
+		}
+
+		// With RTX.
+		{
+			RTC::RTP::RtpStreamSend stream(
+			  std::addressof(testRtpStreamListener), std::addressof(shared2), params, mid);
+
+			stream.SetRtx(96, 2222);
+
+			sendPackets(stream, 1, 4);
+			retransmitFirstTwoPackets(stream);
+
+			const std::unique_ptr<RTC::RTCP::CompoundPacket> compoundPacket(
+			  RTC::RTCP::CompoundPacket::Factory(
+			    rtcpCommon::FactoryBuffer + 1000, sizeof(rtcpCommon::FactoryBuffer) - 1000));
+
+			REQUIRE(stream.AddRtcpSenderReportPacket(compoundPacket.get(), nowUs));
+
+			const auto* const report =
+			  compoundPacket->GetFirstPacketOfType<RTC::RTCP::SenderReportPacket>();
+
+			// The two retransmissions travel in the RTX stream, so they do not count.
+			REQUIRE(report);
+			REQUIRE(report->GetPacketCount() == 4);
+			REQUIRE(report->GetOctetCount() == 4 * PayloadLength);
+		}
+	}
+
+	SECTION("RTT is computed from Receiver Reports")
+	{
+		// The compact NTP representation has 16 bits of seconds, so it wraps around
+		// every 65536 seconds.
+		constexpr int64_t WrapUs{ 65536 * 1000000LL };
+
+		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
+
+		TestRtpStreamListener testRtpStreamListener;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2072,15 +2272,12 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 			return result.rttMs;
 		};
 
-		// The compact NTP representation has 16 bits of seconds, so it wraps around
-		// every 65536 seconds.
-		constexpr int64_t WrapUs{ 65536 * 1000000LL };
-
 		// Nothing has been measured yet.
 		REQUIRE(!stream.GetRttMs().has_value());
 
-		// The Sender Report is sent 1 second before the wrap, the remote endpoint holds
-		// it for half a second, and the Receiver Report arrives right at the wrap.
+		// The Sender Report is sent 1 second before the wrap, the remote endpoint
+		// answers it half a second later, and the Receiver Report arrives right at
+		// the wrap.
 		REQUIRE(receiveReceiverReport(WrapUs, 0xFFFF0000, 0x8000) == 500.0F);
 
 		REQUIRE(stream.GetRttMs() == 500.0F);
@@ -2109,12 +2306,18 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 	SECTION("the loss of the uplink of the Producer is not counted as loss of this link")
 	{
+		// Sequence numbers skipped at once beyond the
+		// `RtpStreamSend::MaxUnsentSeqNumbers` that can be remembered.
+		constexpr int32_t ForgottenSeqNumbers{ 499 };
+
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2199,7 +2402,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		receiveReceiverReport(30, 5);
 
-		REQUIRE(stream.GetFractionLost() == (2 << 8) / 9);
+		REQUIRE(stream.GetFractionLost() == (uint32_t{ 2 } << 8) / 9);
 		REQUIRE(stream.GetPacketsLost() == 2);
 		REQUIRE(stream.GetScore() < 10);
 
@@ -2210,7 +2413,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		receiveReceiverReport(40, 6);
 
-		REQUIRE(stream.GetFractionLost() == (1 << 8) / 10);
+		REQUIRE(stream.GetFractionLost() == (uint32_t{ 1 } << 8) / 10);
 		REQUIRE(stream.GetPacketsLost() == 3);
 
 		// A report that got reordered names a stretch of the stream that is already
@@ -2221,15 +2424,13 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		REQUIRE(receiveReceiverReport(35, 100).has_value() == false);
 
-		REQUIRE(stream.GetFractionLost() == (1 << 8) / 10);
+		REQUIRE(stream.GetFractionLost() == (uint32_t{ 1 } << 8) / 10);
 		REQUIRE(stream.GetPacketsLost() == 3);
 		REQUIRE(stream.GetScore() == scoreBeforeReordered);
 
 		// More sequence numbers skipped at once than can be remembered: only the most
-		// recent MaxUnsentSeqNumbers of them are, and the rest are answered for as if
-		// this link had lost them.
-		constexpr int32_t ForgottenSeqNumbers{ 499 };
-
+		// recent `RtpStreamSend::MaxUnsentSeqNumbers` of them are, and the rest are
+		// answered for as if this link had lost them.
 		const auto farSeq = static_cast<uint16_t>(
 		  42 + static_cast<int32_t>(RTC::RTP::RtpStreamSend::MaxUnsentSeqNumbers) + ForgottenSeqNumbers);
 
@@ -2240,36 +2441,39 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		receiveReceiverReport(farSeq, 6 + (farSeq - 42));
 
 		// The interval is what was forgotten plus the two packets that did go out.
-		REQUIRE(stream.GetFractionLost() == (ForgottenSeqNumbers << 8) / (ForgottenSeqNumbers + 2));
+		REQUIRE(
+		  stream.GetFractionLost() == (uint32_t{ ForgottenSeqNumbers } << 8) / (ForgottenSeqNumbers + 2));
 		REQUIRE(stream.GetPacketsLost() == 3 + ForgottenSeqNumbers);
 
-		// A sequence number reset leaves the remote endpoint counting over a numbering
-		// that is not ours anymore, so the next report can only become the new mark.
-		// What was lost before it is still lost, though.
-		stream.UserOnSequenceNumberReset();
+		// A jump in the sequence number larger than `RtpStream::MaxDropout` that the
+		// next packet confirms is a reset of the numbering. It leaves the remote
+		// endpoint counting over a numbering that is not ours anymore, so the next
+		// report can only become the new mark. What was lost before it is still
+		// lost, though.
+		sendPackets(5998, 5999, {});
 
 		REQUIRE(stream.GetFractionLost() == 0);
 		REQUIRE(stream.GetPacketsLost() == 3 + ForgottenSeqNumbers);
 
-		sendPackets(3000, 3009, {});
+		sendPackets(6000, 6009, {});
 
 		const auto scoreBeforeReseed = stream.GetScore();
 
 		// Whatever it has counted as lost so far says nothing about this numbering,
 		// so it measures nothing and the score is not handed a flawless interval
 		// either.
-		REQUIRE(receiveReceiverReport(3009, 10000).has_value() == false);
+		REQUIRE(receiveReceiverReport(6009, 10000).has_value() == false);
 
 		REQUIRE(stream.GetFractionLost() == 0);
 		REQUIRE(stream.GetPacketsLost() == 3 + ForgottenSeqNumbers);
 		REQUIRE(stream.GetScore() == scoreBeforeReseed);
 
 		// And from that mark onwards it is measured again.
-		sendPackets(3010, 3019, {});
+		sendPackets(6010, 6019, {});
 
-		receiveReceiverReport(3019, 10002);
+		receiveReceiverReport(6019, 10002);
 
-		REQUIRE(stream.GetFractionLost() == (2 << 8) / 10);
+		REQUIRE(stream.GetFractionLost() == (uint32_t{ 2 } << 8) / 10);
 		REQUIRE(stream.GetPacketsLost() == 5 + ForgottenSeqNumbers);
 
 		// A pause stops measuring, since nothing is being sent, but the numbering goes
@@ -2284,11 +2488,11 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// count all over again.
 		stream.Resume();
 
-		sendPackets(3020, 3029, {});
+		sendPackets(6020, 6029, {});
 
-		receiveReceiverReport(3029, 10003);
+		receiveReceiverReport(6029, 10003);
 
-		REQUIRE(stream.GetFractionLost() == (1 << 8) / 10);
+		REQUIRE(stream.GetFractionLost() == (uint32_t{ 1 } << 8) / 10);
 		REQUIRE(stream.GetPacketsLost() == 6 + ForgottenSeqNumbers);
 
 		// A report whose count of lost packets goes down is one where holes counted
@@ -2296,9 +2500,9 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		// and that were never charged to this link. So neither what is reported nor
 		// what is handed out goes backwards, since otherwise the BWE would be told
 		// about a path other than the one from us to the remote endpoint.
-		sendPackets(3030, 3039, {});
+		sendPackets(6030, 6039, {});
 
-		const auto duplicatesLoss = receiveReceiverReport(3039, 10001);
+		const auto duplicatesLoss = receiveReceiverReport(6039, 10001);
 
 		REQUIRE(stream.GetFractionLost() == 0);
 		REQUIRE(stream.GetPacketsLost() == 6 + ForgottenSeqNumbers);
@@ -2311,14 +2515,75 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		REQUIRE(duplicatesLossValue.expectedPackets == 10);
 	}
 
+	SECTION("a Receiver Report ahead of what was sent is ignored")
+	{
+		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
+
+		TestRtpStreamListener testRtpStreamListener;
+
+		RTC::RTP::RtpStreamSend stream(
+		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
+
+		const auto sendPackets = [&](uint16_t firstSeq, uint16_t lastSeq) -> void
+		{
+			for (uint16_t seq{ firstSeq }; seq <= lastSeq; ++seq)
+			{
+				const auto packet(createRtpPacket(0, seq, 1000));
+
+				sendRtpPacket(
+				  {
+				    { std::addressof(stream), params.ssrc }
+        },
+				  packet.get());
+			}
+		};
+
+		const auto receiveReceiverReport =
+		  [&](uint32_t lastSeq, int32_t totalLost) -> std::optional<RTC::RTP::RtpStreamSend::Loss>
+		{
+			const RTC::RTCP::AnyReportPacket::ReportBlock reportBlock{ .ssrc               = params.ssrc,
+			                                                           .totalLost          = totalLost,
+			                                                           .extendedHighestSeq = lastSeq };
+
+			const auto result = stream.ReceiveRtcpReportBlock(reportBlock, nowUs);
+
+			return result.loss;
+		};
+
+		sendPackets(1, 10);
+
+		REQUIRE(receiveReceiverReport(10, 0).has_value());
+
+		sendPackets(11, 20);
+
+		// The remote endpoint cannot have seen a packet that was never sent, so the
+		// report is broken and measures nothing.
+		REQUIRE(receiveReceiverReport(5000, 0).has_value() == false);
+
+		REQUIRE(stream.GetPacketsLost() == 0);
+
+		// It leaves no mark either, so the next valid report is measured as usual.
+		REQUIRE(receiveReceiverReport(20, 2).has_value());
+
+		REQUIRE(stream.GetPacketsLost() == 2);
+	}
+
 	SECTION("repaired packets are discounted from the reported loss only when RTX is used")
 	{
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .useNack = true };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		// Forward a run of packets.
 		const auto sendPackets =
@@ -2414,14 +2679,130 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		}
 	}
 
+	SECTION("the loss of the RTX stream is measured apart from the media")
+	{
+		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .useNack   = true };
+
+		TestRtpStreamListener testRtpStreamListener;
+
+		RTC::RTP::RtpStreamSend stream(
+		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
+
+		stream.SetRtx(96, 2222);
+
+		const auto receiveRtxReportBlock =
+		  [&stream](uint32_t lastSeq, int32_t totalLost) -> std::optional<RTC::RTP::RtpStreamSend::Loss>
+		{
+			const RTC::RTCP::AnyReportPacket::ReportBlock reportBlock{ .ssrc               = 2222,
+			                                                           .totalLost          = totalLost,
+			                                                           .extendedHighestSeq = lastSeq };
+
+			return stream.ReceiveRtxRtcpReportBlock(reportBlock);
+		};
+
+		// No RTX packet has been sent yet.
+		REQUIRE(receiveRtxReportBlock(1000, 0).has_value() == false);
+
+		for (uint16_t seq{ 1 }; seq <= 10; ++seq)
+		{
+			const auto packet(createRtpPacket(0, seq, 1000));
+
+			sendRtpPacket(
+			  {
+			    { std::addressof(stream), params.ssrc }
+      },
+			  packet.get());
+		}
+
+		// The first five packets are retransmitted.
+		const std::unique_ptr<RTC::RTCP::NackPacket> nackPacket(
+		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
+
+		nackPacket->SetMediaSsrc(params.ssrc);
+		nackPacket->AddItem(1, 0b0000000000001111);
+
+		stream.ReceiveRtcpNackPacket(nackPacket.get());
+
+		REQUIRE(expireRetransmissionTimer(shared));
+		REQUIRE(expireRetransmissionTimer(shared));
+		REQUIRE(expireRetransmissionTimer(shared) == false);
+		REQUIRE(testRtpStreamListener.retransmittedSequenceNumbers.size() == 5);
+
+		const uint16_t firstRtxSeq = testRtpStreamListener.retransmittedSequenceNumbers.front();
+		const uint16_t lastRtxSeq  = testRtpStreamListener.retransmittedSequenceNumbers.back();
+
+		REQUIRE(lastRtxSeq == static_cast<uint16_t>(firstRtxSeq + 4));
+
+		// Two of the five RTX packets are lost.
+		const auto loss = receiveRtxReportBlock(lastRtxSeq, 2);
+
+		REQUIRE(loss.has_value());
+
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+		const auto& lossValue = loss.value();
+
+		REQUIRE(lossValue.lostPackets == 2);
+		REQUIRE(lossValue.expectedPackets == 5);
+
+		// None of it touches the media.
+		REQUIRE(stream.GetFractionLost() == 0);
+		REQUIRE(stream.GetPacketsLost() == 0);
+		REQUIRE(stream.GetScore() == 10);
+
+		// A report block that got reordered measures nothing.
+		REQUIRE(receiveRtxReportBlock(firstRtxSeq, 1).has_value() == false);
+
+		// The last five packets are retransmitted.
+		const std::unique_ptr<RTC::RTCP::NackPacket> secondNackPacket(
+		  RTC::RTCP::NackPacket::Factory(rtcpCommon::FactoryBuffer, sizeof(rtcpCommon::FactoryBuffer)));
+
+		secondNackPacket->SetMediaSsrc(params.ssrc);
+		secondNackPacket->AddItem(6, 0b0000000000001111);
+
+		stream.ReceiveRtcpNackPacket(secondNackPacket.get());
+
+		REQUIRE(expireRetransmissionTimer(shared));
+		REQUIRE(expireRetransmissionTimer(shared));
+		REQUIRE(expireRetransmissionTimer(shared) == false);
+		REQUIRE(testRtpStreamListener.retransmittedSequenceNumbers.size() == 10);
+
+		const uint16_t secondLastRtxSeq = testRtpStreamListener.retransmittedSequenceNumbers.back();
+
+		REQUIRE(secondLastRtxSeq == static_cast<uint16_t>(lastRtxSeq + 5));
+
+		// None of the five new RTX packets is lost, and one of the two lost before
+		// arrived late, so the RTX stream gives back one packet lost.
+		const auto secondLoss = receiveRtxReportBlock(secondLastRtxSeq, 1);
+
+		REQUIRE(secondLoss.has_value());
+
+		// NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+		const auto& secondLossValue = secondLoss.value();
+
+		REQUIRE(secondLossValue.lostPackets == -1);
+		REQUIRE(secondLossValue.expectedPackets == 5);
+
+		// A report block about no new RTX packet measures nothing, even if it tells
+		// about some more loss.
+		REQUIRE(receiveRtxReportBlock(secondLastRtxSeq, 3).has_value() == false);
+	}
+
 	SECTION("key frame requests are counted by type")
 	{
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000 };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000 };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2439,11 +2820,14 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 	SECTION("SDES chunk carries the CNAME and takes the length it announces")
 	{
 		const std::string mid;
+		const RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                          .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                          RTC::RTP::Types::MediaKind::VIDEO,
+			                                          RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                          .clockRate = 90000,
+		                                          .cname     = "test-cname" };
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{ .ssrc = 1111, .clockRate = 90000, .cname = "test-cname" };
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
 
 		const RTC::RTP::RtpStreamSend stream(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2497,13 +2881,12 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		const std::string mid;
 
 		TestRtpStreamListener testRtpStreamListener;
-		RTC::RTP::RtpStream::Params params{
-			.ssrc      = 1111,
-			.clockRate = 90000,
-			.useNack   = true,
-		};
-
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::VIDEO;
+		RTC::RTP::RtpStream::Params params{ .ssrc     = 1111,
+		                                    .mimeType = RTC::RTP::Types::RtpCodecMimeType(
+			                                    RTC::RTP::Types::MediaKind::VIDEO,
+			                                    RTC::RTP::Types::RtpCodecMimeSubtype::VP8),
+		                                    .clockRate = 90000,
+		                                    .useNack   = true };
 
 		const auto stream1 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared), params, mid);
@@ -2529,7 +2912,8 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 
 		std::cout << "nullptr && initialized shared_ptr: \t" << dur.count() << " seconds" << std::endl;
 
-		params.mimeType.type = RTC::RtpCodecMimeType::Type::AUDIO;
+		params.mimeType = RTC::RTP::Types::RtpCodecMimeType(
+		  RTC::RTP::Types::MediaKind::AUDIO, RTC::RTP::Types::RtpCodecMimeSubtype::OPUS);
 
 		const auto stream2 = std::make_unique<RTC::RTP::RtpStreamSend>(
 		  std::addressof(testRtpStreamListener), std::addressof(shared2), params, mid);
@@ -2549,6 +2933,7 @@ SCENARIO("RtpStreamSend", "[rtp][rtcp][nack][rtpstream][rtpstreamsend]")
 		}
 
 		dur = std::chrono::system_clock::now() - start;
+
 		std::cout << "raw && empty shared_ptr duration: \t" << dur.count() << " seconds" << std::endl;
 	}
 #endif

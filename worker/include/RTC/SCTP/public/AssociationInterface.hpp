@@ -6,7 +6,9 @@
 #include "RTC/SCTP/public/Message.hpp"
 #include "RTC/SCTP/public/SctpOptions.hpp"
 #include "RTC/SCTP/public/SctpTypes.hpp"
-#include <FBS/sctpParameters.h>
+#include <FBS/RTC/SCTP/SctpTypes.h>
+#include <flatbuffers/buffer.h>
+#include <flatbuffers/flatbuffer_builder.h>
 #include <span>
 #include <vector>
 
@@ -27,7 +29,7 @@ namespace RTC
 
 			virtual void Dump(int indentation = 0) const = 0;
 
-			virtual flatbuffers::Offset<FBS::SctpParameters::SctpParameters> FillBuffer(
+			virtual flatbuffers::Offset<FBS::RTC::SCTP::Types::SctpParameters> FillBuffer(
 			  flatbuffers::FlatBufferBuilder& builder) const = 0;
 
 			virtual Types::AssociationState GetAssociationState() const = 0;
@@ -43,7 +45,7 @@ namespace RTC
 			 * chunk.
 			 *
 			 * @remarks
-			 * - The SCTP association must be in New state.
+			 * - The SCTP association must be in `NEW` state.
 			 */
 			virtual void Connect() = 0;
 
@@ -62,8 +64,8 @@ namespace RTC
 
 			/**
 			 * Closes the association non-gracefully. Will send ABORT if the connection
-			 * is not already closed. No callbacks will be made after Close() has
-			 * returned. However, before Close() returns, it may have called
+			 * is not already closed. No callbacks will be made after `Close()` has
+			 * returned. However, before `Close()` returns, it may have called
 			 * `OnAssociationClosed()` or `OnAssociationFailed()` callbacks.
 			 */
 			virtual void Close() = 0;
@@ -149,8 +151,8 @@ namespace RTC
 			 *
 			 * @remarks
 			 * - Copy constructor is disabled and there is move constructor. That's why
-			 *   we don't pass a reference here. We could pass `Message&&` but that's
-			 *   worse opens the door to bugs.
+			 *   we don't pass a reference here. We could pass `Message&&` but that
+			 *   opens the door to bugs.
 			 */
 			virtual Types::SendMessageStatus SendMessage(
 			  Message message, const SendMessageOptions& sendMessageOptions) = 0;
@@ -164,7 +166,7 @@ namespace RTC
 			 * method. If it's called before there is an established association, the
 			 * message will be queued.
 			 *
-			 * This has identical semantics to `SendMessage()', except that it may
+			 * This has identical semantics to `SendMessage()`, except that it may
 			 * coalesce many messages into a single SCTP packet if they would fit.
 			 *
 			 * @remarks

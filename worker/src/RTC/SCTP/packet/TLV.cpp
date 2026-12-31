@@ -118,7 +118,7 @@ namespace RTC
 
 			try
 			{
-				// Let's call SetLength() on parent with the new computed length.
+				// Let's call `SetLength()` on parent with the new computed length.
 				// NOTE: If there is no space in the buffer for it, it will throw.
 				SetLength(newPaddedLength);
 
@@ -163,6 +163,14 @@ namespace RTC
 
 				throw;
 			}
+		}
+
+		void TLV::UndoAddItem(size_t previousLength, uint16_t previousLengthField)
+		{
+			MS_TRACE();
+
+			SetLength(previousLength);
+			SetLengthField(previousLengthField);
 		}
 
 		void TLV::SetLengthField(size_t length)

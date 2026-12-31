@@ -3,9 +3,11 @@
 
 #include "common.hpp"
 #include "handles/TimerHandleInterface.hpp"
+#include "RTC/Producer.hpp"
+#include "RTC/RTP/Packet.hpp"
 #include "RTC/RtpObserver.hpp"
 #include "SharedInterface.hpp"
-#include <FBS/audioLevelObserver.h>
+#include <FBS/RTC/AudioLevelObserver.h>
 #include <ankerl/unordered_dense.h>
 #include <string>
 
@@ -19,9 +21,9 @@ namespace RTC
 			/**
 			 * Sum of dBovs (positive integer).
 			 */
-			uint16_t totalSum{ 0 };
+			uint64_t totalSum{ 0 };
 			/**
-			 * Number of dBovs entries in totalSum.
+			 * Number of dBovs entries in `totalSum`.
 			 */
 			size_t count{ 0 };
 		};
@@ -31,7 +33,7 @@ namespace RTC
 		  SharedInterface* shared,
 		  const std::string& id,
 		  RTC::RtpObserver::Listener* listener,
-		  const FBS::AudioLevelObserver::AudioLevelObserverOptions* options);
+		  const FBS::RTC::AudioLevelObserverOptions* options);
 
 		~AudioLevelObserver() override;
 
@@ -46,27 +48,26 @@ namespace RTC
 
 		void ProducerResumed(RTC::Producer* producer) override;
 
-	private:
+	protected:
 		void Paused() override;
 
 		void Resumed() override;
 
+	private:
 		void Update();
 
 		void ResetMapProducerDBovs();
 
-		/* Pure virtual methods inherited from TimerHandleInterface::Listener. */
-	protected:
+	public:
+		// Pure virtual methods inherited from TimerHandleInterface::Listener.
+
 		void OnTimer(TimerHandleInterface* timer) override;
 
 	private:
-		// Passed by argument.
 		const uint16_t maxEntries;
 		const int8_t threshold;
 		const int64_t intervalMs;
-		// Allocated by this.
 		const std::unique_ptr<TimerHandleInterface> periodicTimer;
-		// Others.
 		ankerl::unordered_dense::map<RTC::Producer*, DBovs> mapProducerDBovs;
 		bool silence{ true };
 	};

@@ -9,10 +9,14 @@ on:
       - '!worker/.clang-format'
       - '!worker/.clang-tidy'
       - '!worker/.clangd'
+      - '!worker/Cargo.toml'
       - '!worker/Dockerfile*'
+      - '!worker/Makefile'
+      - '!worker/build.rs'
       - '!worker/ruff.toml'
       - '!worker/scripts/**'
       - 'worker/scripts/run-fuzzer.sh'
+      - '!worker/src/lib.rs'
       - '!worker/subprojects/.clang-tidy'
       - '!worker/test/**'
       - '!worker/ubsan_suppressions.txt'
@@ -24,10 +28,14 @@ on:
       - '!worker/.clang-format'
       - '!worker/.clang-tidy'
       - '!worker/.clangd'
+      - '!worker/Cargo.toml'
       - '!worker/Dockerfile*'
+      - '!worker/Makefile'
+      - '!worker/build.rs'
       - '!worker/ruff.toml'
       - '!worker/scripts/**'
       - 'worker/scripts/run-fuzzer.sh'
+      - '!worker/src/lib.rs'
       - '!worker/subprojects/.clang-tidy'
       - '!worker/test/**'
       - '!worker/ubsan_suppressions.txt'
@@ -39,6 +47,9 @@ concurrency:
   # new workflow is triggered.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   # The `release` and `release:rust` npm scripts push a version-bump commit whose
@@ -92,7 +103,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # We need to install pip invoke manually.
       - if: ${{ !matrix.build.pip-break-system-packages }}

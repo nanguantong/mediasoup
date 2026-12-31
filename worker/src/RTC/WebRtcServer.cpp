@@ -2,22 +2,26 @@
 // #define MS_LOG_DEV_LEVEL 3
 
 #include "RTC/WebRtcServer.hpp"
+#include "FbsConversions.hpp"
 #include "Logger.hpp"
 #include "MediaSoupErrors.hpp"
+#include "RTC/Consts.hpp"
+#include "RTC/TransportTypes.hpp"
 #include "Settings.hpp"
-#include "Utils.hpp"
 
 namespace RTC
 {
 	/* Static. */
 
 	static constexpr uint16_t IceCandidateDefaultLocalPriority{ 10000 };
+
 	// We just provide "host" candidates so type preference is fixed.
 	static constexpr uint16_t IceTypePreference{ 64 };
+
 	// We do not support non rtcp-mux so component is always 1.
 	static constexpr uint16_t IceComponent{ 1 };
 
-	static inline uint32_t generateIceCandidatePriority(uint16_t localPreference)
+	static uint32_t generateIceCandidatePriority(uint16_t localPreference)
 	{
 		MS_TRACE();
 
@@ -29,7 +33,7 @@ namespace RTC
 
 	/* Class methods. */
 
-	inline std::string WebRtcServer::GetLocalIceUsernameFragmentFromReceivedStunPacket(
+	std::string WebRtcServer::GetLocalIceUsernameFragmentFromReceivedStunPacket(
 	  const RTC::ICE::StunPacket* packet)
 	{
 		MS_TRACE();
@@ -56,7 +60,7 @@ namespace RTC
 	WebRtcServer::WebRtcServer(
 	  SharedInterface* shared,
 	  const std::string& id,
-	  const flatbuffers::Vector<flatbuffers::Offset<FBS::Transport::ListenInfo>>* listenInfos)
+	  const flatbuffers::Vector<flatbuffers::Offset<FBS::RTC::TransportTypes::ListenInfo>>* listenInfos)
 	  : id(id), shared(shared)
 	{
 		MS_TRACE();
@@ -66,53 +70,48 @@ namespace RTC
 			MS_THROW_TYPE_ERROR("wrong listenInfos (empty array)");
 		}
 
-		for (const auto* listenInfo : *listenInfos)
+		if (listenInfos->size() > RTC::Consts::MaxNumberOfTransportListenInfos)
 		{
-			auto ip = listenInfo->ip()->str();
+			MS_THROW_TYPE_ERROR(
+			  "too many listenInfos [max:%zu]", RTC::Consts::MaxNumberOfTransportListenInfos);
+		}
 
+		for (const auto* const fbsListenInfo : *listenInfos)
+		{
 			// This may throw.
-			Utils::IP::NormalizeIp(ip);
+			auto listenInfo = FbsConversions::TransportListenInfoFromFbs(fbsListenInfo);
 
-			std::string announcedAddress;
-
-			if (flatbuffers::IsFieldPresent(listenInfo, FBS::Transport::ListenInfo::VT_ANNOUNCEDADDRESS))
-			{
-				announcedAddress = listenInfo->announcedAddress()->str();
-			}
-
-			const bool exposeInternalIp = listenInfo->exposeInternalIp();
-
-			RTC::Transport::SocketFlags flags;
-
-			flags.ipv6Only     = listenInfo->flags()->ipv6Only();
-			flags.udpReusePort = listenInfo->flags()->udpReusePort();
-
-			if (listenInfo->protocol() == FBS::Transport::Protocol::UDP)
+			if (listenInfo.protocol == RTC::TransportTypes::Protocol::UDP)
 			{
 				// This may throw.
 				std::unique_ptr<RTC::UdpSocket> udpSocketUniquePtr;
 
-				if (listenInfo->portRange()->min() != 0 && listenInfo->portRange()->max() != 0)
+				if (listenInfo.portRange.min != 0 && listenInfo.portRange.max != 0)
 				{
 					RTC::PortManager::PortRangeKey portRangeKey{};
 
 					udpSocketUniquePtr = std::make_unique<RTC::UdpSocket>(
 					  this,
 					  this->shared,
-					  ip,
-					  announcedAddress,
-					  listenInfo->portRange()->min(),
-					  listenInfo->portRange()->max(),
-					  flags,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
+					  listenInfo.portRange.min,
+					  listenInfo.portRange.max,
+					  listenInfo.flags,
 					  portRangeKey);
 				}
-				else if (listenInfo->port() != 0)
+				else if (listenInfo.port != 0)
 				{
 					udpSocketUniquePtr = std::make_unique<RTC::UdpSocket>(
-					  this, this->shared, ip, announcedAddress, listenInfo->port(), flags);
+					  this,
+					  this->shared,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
+					  listenInfo.port,
+					  listenInfo.flags);
 				}
 				// NOTE: This is temporal to allow deprecated usage of worker port range.
-				// In the future this should throw since |port| or |portRange| will be
+				// In the future this should throw since `port` or `portRange` will be
 				// required.
 				else
 				{
@@ -121,41 +120,41 @@ namespace RTC
 					udpSocketUniquePtr = std::make_unique<RTC::UdpSocket>(
 					  this,
 					  this->shared,
-					  ip,
-					  announcedAddress,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
 					  Settings::configuration.rtcMinPort,
 					  Settings::configuration.rtcMaxPort,
-					  flags,
+					  listenInfo.flags,
 					  portRangeKey);
 				}
 
 				auto* const udpSocket = udpSocketUniquePtr.get();
 
 				this->udpSocketOrTcpServers.emplace_back(
-				  std::move(udpSocketUniquePtr), nullptr, exposeInternalIp);
+				  std::move(udpSocketUniquePtr), nullptr, listenInfo.exposeInternalIp);
 
-				if (listenInfo->sendBufferSize() != 0)
+				if (listenInfo.sendBufferSize != 0)
 				{
-					udpSocket->SetSendBufferSize(listenInfo->sendBufferSize());
+					udpSocket->SetSendBufferSize(listenInfo.sendBufferSize);
 				}
 
-				if (listenInfo->recvBufferSize() != 0)
+				if (listenInfo.recvBufferSize != 0)
 				{
-					udpSocket->SetRecvBufferSize(listenInfo->recvBufferSize());
+					udpSocket->SetRecvBufferSize(listenInfo.recvBufferSize);
 				}
 
 				MS_DEBUG_TAG(
 				  info,
-				  "UDP socket send buffer size: %d, recv buffer size: %d",
+				  "UDP socket buffer sizes [send:%" PRIu32 ", recv:%" PRIu32 "]",
 				  udpSocket->GetSendBufferSize(),
 				  udpSocket->GetRecvBufferSize());
 			}
-			else if (listenInfo->protocol() == FBS::Transport::Protocol::TCP)
+			else if (listenInfo.protocol == RTC::TransportTypes::Protocol::TCP)
 			{
 				// This may throw.
 				std::unique_ptr<RTC::TcpServer> tcpServerUniquePtr;
 
-				if (listenInfo->portRange()->min() != 0 && listenInfo->portRange()->max() != 0)
+				if (listenInfo.portRange.min != 0 && listenInfo.portRange.max != 0)
 				{
 					RTC::PortManager::PortRangeKey portRangeKey{};
 
@@ -163,20 +162,28 @@ namespace RTC
 					  this,
 					  this,
 					  this->shared,
-					  ip,
-					  announcedAddress,
-					  listenInfo->portRange()->min(),
-					  listenInfo->portRange()->max(),
-					  flags,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
+					  listenInfo.portRange.min,
+					  listenInfo.portRange.max,
+					  listenInfo.flags,
+					  listenInfo.tcpValidationTimeoutMs,
 					  portRangeKey);
 				}
-				else if (listenInfo->port() != 0)
+				else if (listenInfo.port != 0)
 				{
 					tcpServerUniquePtr = std::make_unique<RTC::TcpServer>(
-					  this, this, this->shared, ip, announcedAddress, listenInfo->port(), flags);
+					  this,
+					  this,
+					  this->shared,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
+					  listenInfo.port,
+					  listenInfo.flags,
+					  listenInfo.tcpValidationTimeoutMs);
 				}
 				// NOTE: This is temporal to allow deprecated usage of worker port range.
-				// In the future this should throw since |port| or |portRange| will be
+				// In the future this should throw since `port` or `portRange` will be
 				// required.
 				else
 				{
@@ -186,32 +193,33 @@ namespace RTC
 					  this,
 					  this,
 					  this->shared,
-					  ip,
-					  announcedAddress,
+					  listenInfo.ip,
+					  listenInfo.announcedAddress,
 					  Settings::configuration.rtcMinPort,
 					  Settings::configuration.rtcMaxPort,
-					  flags,
+					  listenInfo.flags,
+					  listenInfo.tcpValidationTimeoutMs,
 					  portRangeKey);
 				}
 
 				auto* const tcpServer = tcpServerUniquePtr.get();
 
 				this->udpSocketOrTcpServers.emplace_back(
-				  nullptr, std::move(tcpServerUniquePtr), exposeInternalIp);
+				  nullptr, std::move(tcpServerUniquePtr), listenInfo.exposeInternalIp);
 
-				if (listenInfo->sendBufferSize() != 0)
+				if (listenInfo.sendBufferSize != 0)
 				{
-					tcpServer->SetSendBufferSize(listenInfo->sendBufferSize());
+					tcpServer->SetSendBufferSize(listenInfo.sendBufferSize);
 				}
 
-				if (listenInfo->recvBufferSize() != 0)
+				if (listenInfo.recvBufferSize != 0)
 				{
-					tcpServer->SetRecvBufferSize(listenInfo->recvBufferSize());
+					tcpServer->SetRecvBufferSize(listenInfo.recvBufferSize);
 				}
 
 				MS_DEBUG_TAG(
 				  info,
-				  "TCP server send buffer size: %d, recv buffer size: %d",
+				  "TCP server buffer sizes [send:%" PRIu32 ", recv:%" PRIu32 "]",
 				  tcpServer->GetSendBufferSize(),
 				  tcpServer->GetRecvBufferSize());
 			}
@@ -241,27 +249,27 @@ namespace RTC
 		}
 	}
 
-	flatbuffers::Offset<FBS::WebRtcServer::DumpResponse> WebRtcServer::FillBuffer(
+	flatbuffers::Offset<FBS::RTC::WebRtcServerDump> WebRtcServer::FillBuffer(
 	  flatbuffers::FlatBufferBuilder& builder) const
 	{
 		MS_TRACE();
 
 		// Add udpSockets and tcpServers.
-		std::vector<flatbuffers::Offset<FBS::WebRtcServer::IpPort>> udpSockets;
-		std::vector<flatbuffers::Offset<FBS::WebRtcServer::IpPort>> tcpServers;
+		std::vector<flatbuffers::Offset<FBS::RTC::WebRtcServerIpPort>> udpSockets;
+		std::vector<flatbuffers::Offset<FBS::RTC::WebRtcServerIpPort>> tcpServers;
 
 		for (const auto& item : this->udpSocketOrTcpServers)
 		{
 			if (item.udpSocket)
 			{
 				udpSockets.emplace_back(
-				  FBS::WebRtcServer::CreateIpPortDirect(
+				  FBS::RTC::CreateWebRtcServerIpPortDirect(
 				    builder, item.udpSocket->GetLocalIp().c_str(), item.udpSocket->GetLocalPort()));
 			}
 			else if (item.tcpServer)
 			{
 				tcpServers.emplace_back(
-				  FBS::WebRtcServer::CreateIpPortDirect(
+				  FBS::RTC::CreateWebRtcServerIpPortDirect(
 				    builder, item.tcpServer->GetLocalIp().c_str(), item.tcpServer->GetLocalPort()));
 			}
 		}
@@ -269,25 +277,23 @@ namespace RTC
 		// Add webRtcTransportIds.
 		std::vector<flatbuffers::Offset<flatbuffers::String>> webRtcTransportIds;
 
-		for (const auto* webRtcTransport : this->webRtcTransports)
+		for (const auto* const webRtcTransport : this->webRtcTransports)
 		{
 			webRtcTransportIds.emplace_back(builder.CreateString(webRtcTransport->id));
 		}
 
 		// Add localIceUsernameFragments.
-		std::vector<flatbuffers::Offset<FBS::WebRtcServer::IceUserNameFragment>> localIceUsernameFragments;
+		std::vector<flatbuffers::Offset<FBS::RTC::WebRtcServerIceUserNameFragment>> localIceUsernameFragments;
 
-		for (const auto& kv : this->mapLocalIceUsernameFragmentWebRtcTransport)
+		for (const auto& [localIceUsernameFragment, webRtcTransport] :
+		     this->mapLocalIceUsernameFragmentWebRtcTransport)
 		{
-			const auto& localIceUsernameFragment = kv.first;
-			const auto* webRtcTransport          = kv.second;
-
 			localIceUsernameFragments.emplace_back(
-			  FBS::WebRtcServer::CreateIceUserNameFragmentDirect(
+			  FBS::RTC::CreateWebRtcServerIceUserNameFragmentDirect(
 			    builder, localIceUsernameFragment.c_str(), webRtcTransport->id.c_str()));
 		}
 
-		return FBS::WebRtcServer::CreateDumpResponseDirect(
+		return FBS::RTC::CreateWebRtcServerDumpDirect(
 		  builder,
 		  this->id.c_str(),
 		  std::addressof(udpSockets),
@@ -305,7 +311,7 @@ namespace RTC
 		uint16_t iceLocalPreferenceDecrement{ 0 };
 
 		// Optimistic preallocation which takes into account worst case (each
-		// listening item has |exposeInternalIp| set to true).
+		// listening item has `exposeInternalIp` set to true).
 		iceCandidates.reserve(this->udpSocketOrTcpServers.size() * 2);
 
 		for (const auto& item : this->udpSocketOrTcpServers)
@@ -378,23 +384,26 @@ namespace RTC
 		// NOLINTNEXTLINE(readability-trivial-switch)
 		switch (request->method)
 		{
-			case Channel::ChannelRequest::Method::WEBRTCSERVER_DUMP:
+			case Channel::ChannelRequest::Method::WebRtcServerDump:
 			{
 				const auto dumpOffset = FillBuffer(request->GetBufferBuilder());
 
-				request->Accept(FBS::Response::Body::WebRtcServer_DumpResponse, dumpOffset);
+				request->Accept(dumpOffset);
 
 				break;
 			}
 
 			default:
 			{
-				MS_THROW_ERROR("unknown method '%s'", request->methodCStr);
+				MS_THROW_ERROR(
+				  "unknown method '%.*s'",
+				  static_cast<int>(request->methodStr.size()),
+				  request->methodStr.data());
 			}
 		}
 	}
 
-	inline void WebRtcServer::OnPacketReceived(
+	void WebRtcServer::OnPacketReceived(
 	  RTC::TransportTuple* tuple, const uint8_t* data, size_t len, size_t bufferLen, int64_t receivedAtUs)
 	{
 		MS_TRACE();
@@ -409,7 +418,7 @@ namespace RTC
 		}
 	}
 
-	inline void WebRtcServer::OnStunDataReceived(
+	void WebRtcServer::OnStunDataReceived(
 	  RTC::TransportTuple* tuple, const uint8_t* data, size_t len, int64_t receivedAtUs)
 	{
 		MS_TRACE();
@@ -451,7 +460,7 @@ namespace RTC
 		webRtcTransport->ProcessStunPacketFromWebRtcServer(tuple, packet.get(), receivedAtUs);
 	}
 
-	inline void WebRtcServer::OnNonStunDataReceived(
+	void WebRtcServer::OnNonStunDataReceived(
 	  RTC::TransportTuple* tuple, const uint8_t* data, size_t len, size_t bufferLen, int64_t receivedAtUs)
 	{
 		MS_TRACE();
@@ -470,7 +479,7 @@ namespace RTC
 		webRtcTransport->ProcessNonStunPacketFromWebRtcServer(tuple, data, len, bufferLen, receivedAtUs);
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportCreated(RTC::WebRtcTransport* webRtcTransport)
+	void WebRtcServer::OnWebRtcTransportCreated(RTC::WebRtcTransport* webRtcTransport)
 	{
 		MS_TRACE();
 
@@ -479,7 +488,7 @@ namespace RTC
 		this->webRtcTransports.insert(webRtcTransport);
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportClosed(RTC::WebRtcTransport* webRtcTransport)
+	void WebRtcServer::OnWebRtcTransportClosed(RTC::WebRtcTransport* webRtcTransport)
 	{
 		MS_TRACE();
 
@@ -497,7 +506,7 @@ namespace RTC
 		}
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportLocalIceUsernameFragmentAdded(
+	void WebRtcServer::OnWebRtcTransportLocalIceUsernameFragmentAdded(
 	  RTC::WebRtcTransport* webRtcTransport, const std::string& usernameFragment)
 	{
 		MS_TRACE();
@@ -509,7 +518,7 @@ namespace RTC
 		this->mapLocalIceUsernameFragmentWebRtcTransport[usernameFragment] = webRtcTransport;
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportLocalIceUsernameFragmentRemoved(
+	void WebRtcServer::OnWebRtcTransportLocalIceUsernameFragmentRemoved(
 	  RTC::WebRtcTransport* /*webRtcTransport*/, const std::string& usernameFragment)
 	{
 		MS_TRACE();
@@ -523,7 +532,7 @@ namespace RTC
 		this->mapLocalIceUsernameFragmentWebRtcTransport.erase(it);
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportTransportTupleAdded(
+	void WebRtcServer::OnWebRtcTransportTransportTupleAdded(
 	  RTC::WebRtcTransport* webRtcTransport, const RTC::TransportTuple* tuple)
 	{
 		MS_TRACE();
@@ -540,7 +549,7 @@ namespace RTC
 		this->mapTupleWebRtcTransport[tupleKey] = webRtcTransport;
 	}
 
-	inline void WebRtcServer::OnWebRtcTransportTransportTupleRemoved(
+	void WebRtcServer::OnWebRtcTransportTransportTupleRemoved(
 	  RTC::WebRtcTransport* /*webRtcTransport*/, const RTC::TransportTuple* tuple)
 	{
 		MS_TRACE();
@@ -557,7 +566,7 @@ namespace RTC
 		this->mapTupleWebRtcTransport.erase(it);
 	}
 
-	inline void WebRtcServer::OnUdpSocketPacketReceived(
+	void WebRtcServer::OnUdpSocketPacketReceived(
 	  RTC::UdpSocket* socket,
 	  const uint8_t* data,
 	  size_t len,
@@ -572,15 +581,14 @@ namespace RTC
 		OnPacketReceived(std::addressof(tuple), data, len, bufferLen, receivedAtUs);
 	}
 
-	inline void WebRtcServer::OnRtcTcpConnectionClosed(
-	  RTC::TcpServer* /*tcpServer*/, RTC::TcpConnection* connection)
+	void WebRtcServer::OnRtcTcpConnectionClosed(RTC::TcpServer* /*tcpServer*/, RTC::TcpConnection* connection)
 	{
 		MS_TRACE();
 
 		RTC::TransportTuple tuple(connection);
 
 		// NOTE: We cannot assert whether this tuple is still in our
-		// mapTupleWebRtcTransport because this event may be called after the tuple
+		// `mapTupleWebRtcTransport` because this event may be called after the tuple
 		// was removed from it.
 
 		const auto it = this->mapTupleWebRtcTransport.find(tuple.GetTupleKey());
@@ -595,7 +603,7 @@ namespace RTC
 		webRtcTransport->RemoveTuple(std::addressof(tuple));
 	}
 
-	inline void WebRtcServer::OnTcpConnectionPacketReceived(
+	void WebRtcServer::OnTcpConnectionPacketReceived(
 	  RTC::TcpConnection* connection, const uint8_t* data, size_t len, size_t bufferLen, int64_t receivedAtUs)
 	{
 		MS_TRACE();

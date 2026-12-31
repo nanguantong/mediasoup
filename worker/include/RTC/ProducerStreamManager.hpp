@@ -7,7 +7,7 @@
 #include "RTC/RTP/Codecs/PayloadDescriptorHandler.hpp"
 #include "RTC/RTP/Packet.hpp"
 #include "RTC/RTP/RtpStreamRecv.hpp"
-#include "RTC/RtpDictionaries.hpp"
+#include "RTC/RTP/RtpTypes.hpp"
 #include "SharedInterface.hpp"
 #include <vector>
 
@@ -47,8 +47,6 @@ namespace RTC
 			};
 
 			Type type{ Type::FORWARD };
-
-			// Valid when type == FORWARD:
 			uint32_t tsOffset{ 0 };
 			bool isSyncPacket{ false };
 			uint16_t syncSeqValue{ 0 };
@@ -66,10 +64,10 @@ namespace RTC
 
 	public:
 		ProducerStreamManager(
-		  const std::vector<RTC::RtpEncodingParameters>& consumableRtpEncodings,
+		  const std::vector<RTC::RTP::Types::RtpEncodingParameters>& consumableRtpEncodings,
 		  const RTC::ConsumerTypes::VideoLayers& preferredLayers,
 		  std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext,
-		  RTC::Media::Kind kind,
+		  RTC::RTP::Types::MediaKind kind,
 		  bool keyFrameSupported,
 		  Listener* listener,
 		  SharedInterface* shared);
@@ -182,9 +180,14 @@ namespace RTC
 
 		virtual void OnResumed() = 0;
 
+#ifdef MS_TEST
+	public:
+#else
 	protected:
+#endif
 		virtual bool IsActive() const = 0;
 
+	protected:
 		/**
 		 * Which of the given points is the one the bitrate allocation last
 		 * settled on.
@@ -197,26 +200,35 @@ namespace RTC
 		  const std::vector<RTC::BWE::BitrateAllocator::Candidate::BitrateOption>& options) const;
 
 	protected:
-		// Passed by argument.
 		Listener* const listener;
 		SharedInterface* const shared;
 		const bool keyFrameSupported;
-		const RTC::Media::Kind kind;
-		const std::vector<RTC::RtpEncodingParameters> consumableRtpEncodings;
-		// Encoding context.
+		const RTC::RTP::Types::MediaKind kind;
+		const std::vector<RTC::RTP::Types::RtpEncodingParameters> consumableRtpEncodings;
+		/**
+		 * Encoding context.
+		 */
 		const std::unique_ptr<RTC::RTP::Codecs::EncodingContext> encodingContext;
-		// Layer preferences.
+		/**
+		 * Layer preferences.
+		 */
 		RTC::ConsumerTypes::VideoLayers preferredLayers;
-		// Whether a bitrate allocation is running for this Transport. While it is
-		// false nobody would answer a round, so this one applies the layers it works
-		// out instead of asking.
+		/**
+		 * Whether a bitrate allocation is running for this Transport. While it is
+		 * false nobody would answer a round, so this one applies the layers it works
+		 * out instead of asking.
+		 */
 		bool bweManaged{ false };
-		// Whether the bitrate allocation has ever given this one a point to run at.
-		// Telling that from "it was left sending nothing" is what makes the latter
-		// pay the margin to climb back and the former not, since one that has never
-		// been given anything is not climbing back to anything.
+		/**
+		 * Whether the bitrate allocation has ever given this one a point to run at.
+		 * Telling that from "it was left sending nothing" is what makes the latter
+		 * pay the margin to climb back and the former not, since one that has never
+		 * been given anything is not climbing back to anything.
+		 */
 		bool bitrateAllocated{ false };
-		// Sync state.
+		/**
+		 * Sync state.
+		 */
 		bool syncRequired{ false };
 	};
 } // namespace RTC
